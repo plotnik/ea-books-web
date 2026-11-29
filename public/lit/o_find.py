@@ -1,10 +1,11 @@
 # Obsidian Find
 # =============
 #
-# This program follows a question from the chat window to local Markdown
-# passages and back to a cited answer. The OpenAI Agents SDK lets the model
-# choose searches and request more context; Python retains responsibility for
-# file access and ranking. All application code lives in this file.
+# This program follows a question from the chat window to 
+# a local folder with Markdown
+# files and returns a cited answer. 
+# The OpenAI Agents SDK lets the model
+# choose searches and request more context.
 #
 # Running the application
 # -----------------------
@@ -13,7 +14,7 @@
 #
 # .. code-block:: console
 #
-#    pip install streamlit openai-agents
+#    pip install streamlit openai-agents rank-bm25
 #    export OPENAI_API_KEY="your-api-key"
 #
 # Then start the app:
@@ -30,19 +31,20 @@
 #
 # The index stays local. Questions, conversation history and selected excerpts
 # are sent to OpenAI. The program never writes to notes, and SDK tracing is
-# disabled. This is a local application without multi-user authentication.
+# disabled.
 #
-# Standard-library imports suffice for
-# retrieval; UI and SDK dependencies are loaded only when needed::
+# Retrieval uses rank-bm25 alongside the standard library; UI and SDK
+# dependencies are loaded only when needed::
 
 import asyncio
 from urllib.parse import quote
 from collections import Counter
 from dataclasses import dataclass
-import math
 import os
 from pathlib import Path
 import re
+
+from rank_bm25 import BM25L
 
 # Vocabulary and passage representation
 # -------------------------------------
@@ -54,6 +56,9 @@ import re
 
 STOP_WORDS = set('a an the and or of to in on for with is are was were be been it this that my me i you what where when how find about from do does did please'.split())
 
+# Punctuation and underscores separate search terms. For example,
+# ``tokens("Find the CAFÉ_notes!")`` returns ``["café", "notes"]``
+# after case folding and stop-word removal.::
 
 def tokens(text: str) -> list[str]:
     return [word for word in re.findall(r'[^\W_]+', text.casefold()) if word not in STOP_WORDS]
@@ -83,7 +88,8 @@ class Passage:
 #
 # Search uses BM25-style scoring: uncommon matching terms count more, repeated
 # terms have diminishing returns, and document length is normalized. The
-# constants are k1=1.5 and b=0.75. Only matching passages are returned, with a
+# rank-bm25 implementation uses BM25L with k1=1.5, b=0.75 and delta=0,
+# preserving the original scoring formula. Only matching passages are returned, with a
 # maximum of twelve results. This is lexical retrieval: the agent must try
 # synonyms when the user's wording differs from the notes. An empty result
 # cannot establish that a concept is absent from the vault.
@@ -142,33 +148,24 @@ class Vault:
                     self.passages.append(Passage(relative, start + 1, start + len(chunk), text,
                                                  Counter(tokens(text) + tokens(relative) * 3)))
                     
-        # Count passages containing each term, not its total occurrences.
-        # BM25 uses this to distinguish rare terms from common vocabulary.
-        self.frequency = Counter(term for passage in self.passages for term in passage.terms)
-        
-        # Length includes the weighted path terms used during scoring.
-        # The denominator also allows an empty vault to finish indexing.
-        self.average_length = sum(sum(p.terms.values()) for p in self.passages) / max(1, len(self.passages))
+        # BM25L with delta=0 retains our positive IDF and term saturation.
+        # Counter.elements() restores repeated tokens, including path weights.
+        # The library requires a nonempty corpus; an empty vault has no index.
+        self.bm25 = BM25L([list(p.terms.elements()) for p in self.passages],
+                          k1=1.5, b=0.75, delta=0) if self.passages else None
 
     def search(self, query: str, limit: int = 6) -> list[dict]:
-        
         # Repeated query words should not give a term additional influence.
-        terms = set(tokens(query))
-        ranked = []
-        for passage in self.passages:
-            length = sum(passage.terms.values())
-            score = 0.0
-            for term in terms:
-                frequency = passage.terms[term]
-                if frequency:
-                    # IDF rewards terms found in fewer passages. The second
-                    # factor saturates repeated matches and compensates for
-                    # passage length using k1=1.5 and b=0.75.
-                    idf = math.log(1 + (len(self.passages) - self.frequency[term] + 0.5) / (self.frequency[term] + 0.5))
-                    score += idf * frequency * 2.5 / (frequency + 1.5 * (0.25 + 0.75 * length / max(1, self.average_length)))
-            if score > 0:
-                ranked.append((score, passage))
-                
+        terms = sorted(set(tokens(query)))
+        if self.bm25 is None or not terms:
+            return []
+
+        # Score the snapshot with the library, keeping only lexical matches.
+        # Convert NumPy scalars to ordinary floats for the tool's JSON result.
+        scores = self.bm25.get_scores(terms)
+        ranked = [(float(score), passage)
+                  for score, passage in zip(scores, self.passages) if score > 0]
+
         # Break score ties by source location for stable result ordering.
         # Rank with full precision; round only the scores sent to the caller.
         ranked.sort(key=lambda item: (-item[0], item[1].path, item[1].start_line))
@@ -222,6 +219,60 @@ class Vault:
 MODEL = 'gpt-6-luna'
 
 
+# Measuring usage and estimating cost
+# -----------------------------------
+#
+# API usage includes all model calls in a completed research run, including
+# tool requests and repeated history. Output includes reasoning tokens; do not
+# add them again. Local word counts or tiktoken estimates are not billing data.
+#
+# Standard USD rates per million tokens for gpt-6-luna, checked 2026-11-14:
+# https://developers.openai.com/api/docs/pricing
+# These estimates assume default 30-minute cache writes and standard service;
+# account discounts, regional uplifts and failed runs are not included.
+# Recheck these rates when changing models or service settings.
+#
+# OpenAI automatically caches eligible identical prompt prefixes. Keep tool
+# schemas, their order and instructions stable, and append new conversation
+# items after existing history. Recreating Python tool functions does not change
+# their schema. Cache hits are not guaranteed; reported usage shows actual reuse.
+# This uses the API's default implicit caching and default cache lifetime::
+
+TOKEN_RATES = {'gpt-6-luna': dict(input=0.10, cached=0.01, write=0.125, output=0.50)}
+
+
+def summarize_usage(usage, model: str = MODEL) -> dict:
+    details = getattr(usage, 'input_tokens_details', None)
+    cached = getattr(details, 'cached_tokens', None)
+    written = getattr(details, 'cache_write_tokens', None)
+    summary = dict(requests=usage.requests, input_tokens=usage.input_tokens,
+                   output_tokens=usage.output_tokens, cached_tokens=cached,
+                   cache_write_tokens=written, estimated_usd=None)
+    rates = TOKEN_RATES.get(model)
+    # Older SDKs may omit cache-write accounting. Show usage but avoid a
+    # misleading price when the input billing categories are unavailable.
+    if rates is not None and cached is not None and written is not None:
+        uncached = usage.input_tokens - cached - written
+        if uncached >= 0:
+            summary['estimated_usd'] = (
+                uncached * rates['input'] + cached * rates['cached']
+                + written * rates['write'] + usage.output_tokens * rates['output']
+            ) / 1_000_000
+    return summary
+
+
+def show_usage(st, usage: dict):
+    cached = usage['cached_tokens']
+    written = usage['cache_write_tokens']
+    cache_label = f'{cached:,}' if cached is not None else 'unreported'
+    write_label = f'{written:,}' if written is not None else 'unreported'
+    cost = usage['estimated_usd']
+    price = f'Estimated cost: ${cost:.6f} USD' if cost is not None else 'Cost unavailable (missing rates or cache usage)'
+    st.caption(f"{usage['requests']:,} model calls · {usage['input_tokens']:,} input tokens "
+               f"(cached: {cache_label}; cache writes: {write_label}) · "
+               f"{usage['output_tokens']:,} output tokens · {price}")
+
+
 async def answer(vault: Vault, history: list, question: str):
     from agents import Agent, Runner, RunConfig, function_tool
 
@@ -273,7 +324,8 @@ Use the user's language. Be concise and helpful.''',
     result = await Runner.run(agent, input=history + [{'role': 'user', 'content': question}],
                               max_turns=12, run_config=RunConfig(tracing_disabled=True))
     unique = {(s['path'], s['start_line'], s['end_line']): s for s in sources}
-    return str(result.final_output), result.to_input_list(), list(unique.values())
+    usage = summarize_usage(result.context_wrapper.usage)
+    return str(result.final_output), result.to_input_list(), list(unique.values()), usage
 
 
 # Presenting the retrieved evidence
@@ -363,6 +415,7 @@ def main():
             st.caption('Refresh after editing notes. Refreshing clears this chat.')
         st.divider()
         st.caption(f'Model: {MODEL}')
+        st.caption('Costs estimate completed answers at standard USD rates, including cache writes. Failed runs and account-specific charges are excluded.')
         st.caption('Search runs locally. Questions and retrieved note excerpts are sent to OpenAI. SDK tracing is disabled. Notes are never modified.')
         if st.button('Clear chat'):
             st.session_state.messages = []
@@ -374,6 +427,8 @@ def main():
         with st.chat_message(message['role']):
             st.markdown(message['content'])
             show_sources(st, vault, message.get('sources', []))
+            if 'usage' in message:
+                show_usage(st, message['usage'])
 
     ready = vault is not None and bool(vault.files) and bool(os.getenv('OPENAI_API_KEY'))
     if not os.getenv('OPENAI_API_KEY'):
@@ -390,11 +445,13 @@ def main():
         with st.chat_message('assistant'):
             try:
                 with st.spinner('Searching your notes…'):
-                    response, history, sources = asyncio.run(answer(vault, st.session_state.history, prompt))
+                    response, history, sources, usage = asyncio.run(answer(vault, st.session_state.history, prompt))
                 st.session_state.history = history
-                st.session_state.messages.append({'role': 'assistant', 'content': response, 'sources': sources})
+                st.session_state.messages.append({'role': 'assistant', 'content': response,
+                                                  'sources': sources, 'usage': usage})
                 st.markdown(response)
                 show_sources(st, vault, sources)
+                show_usage(st, usage)
             except Exception as exc:
                 st.session_state.messages.pop()
                 st.error(f'Request failed ({type(exc).__name__}). Check your connection, API quota, and access to {MODEL}, then submit again.')

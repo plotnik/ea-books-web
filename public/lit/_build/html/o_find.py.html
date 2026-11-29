@@ -36,14 +36,15 @@
             
   <section id="obsidian-find">
 <h1>Obsidian Find<a class="headerlink" href="#obsidian-find" title="Link to this heading">¶</a></h1>
-<p>This program follows a question from the chat window to local Markdown
-passages and back to a cited answer. The OpenAI Agents SDK lets the model
-choose searches and request more context; Python retains responsibility for
-file access and ranking. All application code lives in this file.</p>
+<p>This program follows a question from the chat window to
+a local folder with Markdown
+files and returns a cited answer.
+The OpenAI Agents SDK lets the model
+choose searches and request more context.</p>
 <section id="running-the-application">
 <h2>Running the application<a class="headerlink" href="#running-the-application" title="Link to this heading">¶</a></h2>
 <p>Install the required packages and set your OpenAI API key:</p>
-<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">pip install streamlit openai-agents</span>
+<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="go">pip install streamlit openai-agents rank-bm25</span>
 <span class="go">export OPENAI_API_KEY="your-api-key"</span>
 </pre></div>
 </div>
@@ -57,34 +58,40 @@ Select a vault and press <strong>Load / refresh vault</strong> before asking a q
 The configured model is <code class="docutils literal notranslate"><span class="pre">gpt-6-luna</span></code>; the API account must have access to it.</p>
 <p>The index stays local. Questions, conversation history and selected excerpts
 are sent to OpenAI. The program never writes to notes, and SDK tracing is
-disabled. This is a local application without multi-user authentication.</p>
+disabled.</p>
+<p>Retrieval uses rank-bm25 alongside the standard library; UI and SDK
+dependencies are loaded only when needed:</p>
+<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="kn">import</span><span class="w"> </span><span class="nn">asyncio</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">urllib.parse</span><span class="w"> </span><span class="kn">import</span> <span class="n">quote</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">collections</span><span class="w"> </span><span class="kn">import</span> <span class="n">Counter</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">dataclasses</span><span class="w"> </span><span class="kn">import</span> <span class="n">dataclass</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">os</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">pathlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">Path</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">re</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">rank_bm25</span><span class="w"> </span><span class="kn">import</span> <span class="n">BM25L</span>
+</pre></div>
+</div>
 </section>
 <section id="vocabulary-and-passage-representation">
 <h2>Vocabulary and passage representation<a class="headerlink" href="#vocabulary-and-passage-representation" title="Link to this heading">¶</a></h2>
 <p>Unicode words are case-folded so capitalization does not split matches.
 A small English stop-word list removes common question words; other
 languages remain searchable without stemming or translation. File names
-contribute extra occurrences to favor notes whose titles match a request.</p>
-<p>A passage retains its vault-relative path and one-based line range, letting
-the answer point back to evidence. Standard-library imports suffice for
-retrieval; UI and SDK dependencies are loaded only when needed:</p>
-<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="kn">import</span><span class="w"> </span><span class="nn">asyncio</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">urllib.parse</span><span class="w"> </span><span class="kn">import</span> <span class="n">quote</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">collections</span><span class="w"> </span><span class="kn">import</span> <span class="n">Counter</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">dataclasses</span><span class="w"> </span><span class="kn">import</span> <span class="n">dataclass</span>
-<span class="kn">import</span><span class="w"> </span><span class="nn">math</span>
-<span class="kn">import</span><span class="w"> </span><span class="nn">os</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">pathlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">Path</span>
-<span class="kn">import</span><span class="w"> </span><span class="nn">re</span>
-
-<span class="n">STOP_WORDS</span> <span class="o">=</span> <span class="nb">set</span><span class="p">(</span><span class="s1">'a an the and or of to in on for with is are was were be been it this that my me i you what where when how find about from do does did please'</span><span class="o">.</span><span class="n">split</span><span class="p">())</span>
-
-
-<span class="k">def</span><span class="w"> </span><span class="nf">tokens</span><span class="p">(</span><span class="n">text</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">[</span><span class="nb">str</span><span class="p">]:</span>
+contribute extra occurrences to favor notes whose titles match a request.:</p>
+<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="n">STOP_WORDS</span> <span class="o">=</span> <span class="nb">set</span><span class="p">(</span><span class="s1">'a an the and or of to in on for with is are was were be been it this that my me i you what where when how find about from do does did please'</span><span class="o">.</span><span class="n">split</span><span class="p">())</span>
+</pre></div>
+</div>
+<p>Punctuation and underscores separate search terms. For example,
+<code class="docutils literal notranslate"><span class="pre">tokens(&quot;Find</span> <span class="pre">the</span> <span class="pre">CAFÉ_notes!&quot;)</span></code> returns <code class="docutils literal notranslate"><span class="pre">[&quot;café&quot;,</span> <span class="pre">&quot;notes&quot;]</span></code>
+after case folding and stop-word removal.:</p>
+<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="k">def</span><span class="w"> </span><span class="nf">tokens</span><span class="p">(</span><span class="n">text</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">[</span><span class="nb">str</span><span class="p">]:</span>
     <span class="k">return</span> <span class="p">[</span><span class="n">word</span> <span class="k">for</span> <span class="n">word</span> <span class="ow">in</span> <span class="n">re</span><span class="o">.</span><span class="n">findall</span><span class="p">(</span><span class="sa">r</span><span class="s1">'[^\W_]+'</span><span class="p">,</span> <span class="n">text</span><span class="o">.</span><span class="n">casefold</span><span class="p">())</span> <span class="k">if</span> <span class="n">word</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">STOP_WORDS</span><span class="p">]</span>
-
-
-<span class="nd">@dataclass</span>
+</pre></div>
+</div>
+<p>A passage retains its vault-relative path and one-based line range, letting
+the answer point back to evidence.:</p>
+<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="nd">@dataclass</span>
 <span class="k">class</span><span class="w"> </span><span class="nc">Passage</span><span class="p">:</span>
     <span class="n">path</span><span class="p">:</span> <span class="nb">str</span>
     <span class="n">start_line</span><span class="p">:</span> <span class="nb">int</span>
@@ -104,7 +111,8 @@ keeps nearby context together at boundaries. Term counts are kept in memory;
 there is no embedding service or persistent search database.</p>
 <p>Search uses BM25-style scoring: uncommon matching terms count more, repeated
 terms have diminishing returns, and document length is normalized. The
-constants are k1=1.5 and b=0.75. Only matching passages are returned, with a
+rank-bm25 implementation uses BM25L with k1=1.5, b=0.75 and delta=0,
+preserving the original scoring formula. Only matching passages are returned, with a
 maximum of twelve results. This is lexical retrieval: the agent must try
 synonyms when the user’s wording differs from the notes. An empty result
 cannot establish that a concept is absent from the vault.</p>
@@ -114,64 +122,98 @@ excerpts are bounded to 12,000 characters. A clipped excerpt can therefore
 contain less text than its advertised source range. Reads use current file
 contents, so refresh after editing notes to keep search and citations aligned:</p>
 <div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="k">class</span><span class="w"> </span><span class="nc">Vault</span><span class="p">:</span>
+
     <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">folder</span><span class="p">:</span> <span class="nb">str</span><span class="p">):</span>
+
+        <span class="c1"># Resolve the root once so indexing and later reads share the same base.</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">root</span> <span class="o">=</span> <span class="n">Path</span><span class="p">(</span><span class="n">folder</span><span class="p">)</span><span class="o">.</span><span class="n">expanduser</span><span class="p">()</span><span class="o">.</span><span class="n">resolve</span><span class="p">()</span>
         <span class="k">if</span> <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">root</span><span class="o">.</span><span class="n">is_dir</span><span class="p">():</span>
             <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s1">'Choose an existing folder on the machine running Streamlit.'</span><span class="p">)</span>
+
         <span class="bp">self</span><span class="o">.</span><span class="n">passages</span><span class="p">:</span> <span class="nb">list</span><span class="p">[</span><span class="n">Passage</span><span class="p">]</span> <span class="o">=</span> <span class="p">[]</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">files</span><span class="p">:</span> <span class="nb">set</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="nb">set</span><span class="p">()</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">warnings</span><span class="p">:</span> <span class="nb">list</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="p">[]</span>
+
         <span class="k">for</span> <span class="n">directory</span><span class="p">,</span> <span class="n">dirs</span><span class="p">,</span> <span class="n">files</span> <span class="ow">in</span> <span class="n">os</span><span class="o">.</span><span class="n">walk</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">root</span><span class="p">,</span> <span class="n">followlinks</span><span class="o">=</span><span class="kc">False</span><span class="p">):</span>
+
+            <span class="c1"># Mutating dirs in place prunes os.walk's remaining traversal.</span>
+            <span class="c1"># Sorting both directories and files makes the snapshot repeatable.</span>
             <span class="n">dirs</span><span class="p">[:]</span> <span class="o">=</span> <span class="nb">sorted</span><span class="p">(</span><span class="n">d</span> <span class="k">for</span> <span class="n">d</span> <span class="ow">in</span> <span class="n">dirs</span> <span class="k">if</span> <span class="ow">not</span> <span class="n">d</span><span class="o">.</span><span class="n">startswith</span><span class="p">(</span><span class="s1">'.'</span><span class="p">)</span> <span class="ow">and</span> <span class="ow">not</span> <span class="n">Path</span><span class="p">(</span><span class="n">directory</span><span class="p">,</span> <span class="n">d</span><span class="p">)</span><span class="o">.</span><span class="n">is_symlink</span><span class="p">())</span>
+
             <span class="k">for</span> <span class="n">name</span> <span class="ow">in</span> <span class="nb">sorted</span><span class="p">(</span><span class="n">files</span><span class="p">):</span>
                 <span class="n">path</span> <span class="o">=</span> <span class="n">Path</span><span class="p">(</span><span class="n">directory</span><span class="p">,</span> <span class="n">name</span><span class="p">)</span>
                 <span class="k">if</span> <span class="n">path</span><span class="o">.</span><span class="n">suffix</span><span class="o">.</span><span class="n">lower</span><span class="p">()</span> <span class="o">!=</span> <span class="s1">'.md'</span> <span class="ow">or</span> <span class="n">name</span><span class="o">.</span><span class="n">startswith</span><span class="p">(</span><span class="s1">'.'</span><span class="p">)</span> <span class="ow">or</span> <span class="n">path</span><span class="o">.</span><span class="n">is_symlink</span><span class="p">():</span>
                     <span class="k">continue</span>
                 <span class="n">relative</span> <span class="o">=</span> <span class="n">path</span><span class="o">.</span><span class="n">relative_to</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">root</span><span class="p">)</span><span class="o">.</span><span class="n">as_posix</span><span class="p">()</span>
+
                 <span class="k">try</span><span class="p">:</span>
                     <span class="k">if</span> <span class="n">path</span><span class="o">.</span><span class="n">stat</span><span class="p">()</span><span class="o">.</span><span class="n">st_size</span> <span class="o">&gt;</span> <span class="mi">5_000_000</span><span class="p">:</span>
                         <span class="bp">self</span><span class="o">.</span><span class="n">warnings</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="sa">f</span><span class="s1">'Skipped large note: </span><span class="si">{</span><span class="n">relative</span><span class="si">}</span><span class="s1">'</span><span class="p">)</span>
                         <span class="k">continue</span>
+                    <span class="c1"># Accept ordinary UTF-8 and strip an optional leading BOM.</span>
                     <span class="n">lines</span> <span class="o">=</span> <span class="n">path</span><span class="o">.</span><span class="n">read_text</span><span class="p">(</span><span class="n">encoding</span><span class="o">=</span><span class="s1">'utf-8-sig'</span><span class="p">)</span><span class="o">.</span><span class="n">splitlines</span><span class="p">()</span>
                 <span class="k">except</span> <span class="p">(</span><span class="ne">OSError</span><span class="p">,</span> <span class="ne">UnicodeError</span><span class="p">):</span>
                     <span class="bp">self</span><span class="o">.</span><span class="n">warnings</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="sa">f</span><span class="s1">'Could not read: </span><span class="si">{</span><span class="n">relative</span><span class="si">}</span><span class="s1">'</span><span class="p">)</span>
                     <span class="k">continue</span>
+
                 <span class="bp">self</span><span class="o">.</span><span class="n">files</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="n">relative</span><span class="p">)</span>
+
+                <span class="c1"># Keep source line numbers while overlapping adjacent passages</span>
+                <span class="c1"># by 20 lines, so a boundary is less likely to split evidence.</span>
                 <span class="k">for</span> <span class="n">start</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">lines</span><span class="p">),</span> <span class="mi">40</span><span class="p">):</span>
                     <span class="n">chunk</span> <span class="o">=</span> <span class="n">lines</span><span class="p">[</span><span class="n">start</span><span class="p">:</span><span class="n">start</span> <span class="o">+</span> <span class="mi">60</span><span class="p">]</span>
                     <span class="n">text</span> <span class="o">=</span> <span class="s1">'</span><span class="se">\n</span><span class="s1">'</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">chunk</span><span class="p">)</span>
+
+                    <span class="c1"># Weight the relative path three times: folder and note</span>
+                    <span class="c1"># names can identify a topic even when its text is brief.</span>
                     <span class="bp">self</span><span class="o">.</span><span class="n">passages</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">Passage</span><span class="p">(</span><span class="n">relative</span><span class="p">,</span> <span class="n">start</span> <span class="o">+</span> <span class="mi">1</span><span class="p">,</span> <span class="n">start</span> <span class="o">+</span> <span class="nb">len</span><span class="p">(</span><span class="n">chunk</span><span class="p">),</span> <span class="n">text</span><span class="p">,</span>
                                                  <span class="n">Counter</span><span class="p">(</span><span class="n">tokens</span><span class="p">(</span><span class="n">text</span><span class="p">)</span> <span class="o">+</span> <span class="n">tokens</span><span class="p">(</span><span class="n">relative</span><span class="p">)</span> <span class="o">*</span> <span class="mi">3</span><span class="p">)))</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">frequency</span> <span class="o">=</span> <span class="n">Counter</span><span class="p">(</span><span class="n">term</span> <span class="k">for</span> <span class="n">passage</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">passages</span> <span class="k">for</span> <span class="n">term</span> <span class="ow">in</span> <span class="n">passage</span><span class="o">.</span><span class="n">terms</span><span class="p">)</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">average_length</span> <span class="o">=</span> <span class="nb">sum</span><span class="p">(</span><span class="nb">sum</span><span class="p">(</span><span class="n">p</span><span class="o">.</span><span class="n">terms</span><span class="o">.</span><span class="n">values</span><span class="p">())</span> <span class="k">for</span> <span class="n">p</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">passages</span><span class="p">)</span> <span class="o">/</span> <span class="nb">max</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">passages</span><span class="p">))</span>
+
+        <span class="c1"># BM25L with delta=0 retains our positive IDF and term saturation.</span>
+        <span class="c1"># Counter.elements() restores repeated tokens, including path weights.</span>
+        <span class="c1"># The library requires a nonempty corpus; an empty vault has no index.</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">bm25</span> <span class="o">=</span> <span class="n">BM25L</span><span class="p">([</span><span class="nb">list</span><span class="p">(</span><span class="n">p</span><span class="o">.</span><span class="n">terms</span><span class="o">.</span><span class="n">elements</span><span class="p">())</span> <span class="k">for</span> <span class="n">p</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">passages</span><span class="p">],</span>
+                          <span class="n">k1</span><span class="o">=</span><span class="mf">1.5</span><span class="p">,</span> <span class="n">b</span><span class="o">=</span><span class="mf">0.75</span><span class="p">,</span> <span class="n">delta</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span> <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">passages</span> <span class="k">else</span> <span class="kc">None</span>
 
     <span class="k">def</span><span class="w"> </span><span class="nf">search</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">query</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">limit</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">6</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">[</span><span class="nb">dict</span><span class="p">]:</span>
-        <span class="n">terms</span> <span class="o">=</span> <span class="nb">set</span><span class="p">(</span><span class="n">tokens</span><span class="p">(</span><span class="n">query</span><span class="p">))</span>
-        <span class="n">ranked</span> <span class="o">=</span> <span class="p">[]</span>
-        <span class="k">for</span> <span class="n">passage</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">passages</span><span class="p">:</span>
-            <span class="n">length</span> <span class="o">=</span> <span class="nb">sum</span><span class="p">(</span><span class="n">passage</span><span class="o">.</span><span class="n">terms</span><span class="o">.</span><span class="n">values</span><span class="p">())</span>
-            <span class="n">score</span> <span class="o">=</span> <span class="mf">0.0</span>
-            <span class="k">for</span> <span class="n">term</span> <span class="ow">in</span> <span class="n">terms</span><span class="p">:</span>
-                <span class="n">frequency</span> <span class="o">=</span> <span class="n">passage</span><span class="o">.</span><span class="n">terms</span><span class="p">[</span><span class="n">term</span><span class="p">]</span>
-                <span class="k">if</span> <span class="n">frequency</span><span class="p">:</span>
-                    <span class="n">idf</span> <span class="o">=</span> <span class="n">math</span><span class="o">.</span><span class="n">log</span><span class="p">(</span><span class="mi">1</span> <span class="o">+</span> <span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">passages</span><span class="p">)</span> <span class="o">-</span> <span class="bp">self</span><span class="o">.</span><span class="n">frequency</span><span class="p">[</span><span class="n">term</span><span class="p">]</span> <span class="o">+</span> <span class="mf">0.5</span><span class="p">)</span> <span class="o">/</span> <span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">frequency</span><span class="p">[</span><span class="n">term</span><span class="p">]</span> <span class="o">+</span> <span class="mf">0.5</span><span class="p">))</span>
-                    <span class="n">score</span> <span class="o">+=</span> <span class="n">idf</span> <span class="o">*</span> <span class="n">frequency</span> <span class="o">*</span> <span class="mf">2.5</span> <span class="o">/</span> <span class="p">(</span><span class="n">frequency</span> <span class="o">+</span> <span class="mf">1.5</span> <span class="o">*</span> <span class="p">(</span><span class="mf">0.25</span> <span class="o">+</span> <span class="mf">0.75</span> <span class="o">*</span> <span class="n">length</span> <span class="o">/</span> <span class="nb">max</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">average_length</span><span class="p">)))</span>
-            <span class="k">if</span> <span class="n">score</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
-                <span class="n">ranked</span><span class="o">.</span><span class="n">append</span><span class="p">((</span><span class="n">score</span><span class="p">,</span> <span class="n">passage</span><span class="p">))</span>
+        <span class="c1"># Repeated query words should not give a term additional influence.</span>
+        <span class="n">terms</span> <span class="o">=</span> <span class="nb">sorted</span><span class="p">(</span><span class="nb">set</span><span class="p">(</span><span class="n">tokens</span><span class="p">(</span><span class="n">query</span><span class="p">)))</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">bm25</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">or</span> <span class="ow">not</span> <span class="n">terms</span><span class="p">:</span>
+            <span class="k">return</span> <span class="p">[]</span>
+
+        <span class="c1"># Score the snapshot with the library, keeping only lexical matches.</span>
+        <span class="c1"># Convert NumPy scalars to ordinary floats for the tool's JSON result.</span>
+        <span class="n">scores</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">bm25</span><span class="o">.</span><span class="n">get_scores</span><span class="p">(</span><span class="n">terms</span><span class="p">)</span>
+        <span class="n">ranked</span> <span class="o">=</span> <span class="p">[(</span><span class="nb">float</span><span class="p">(</span><span class="n">score</span><span class="p">),</span> <span class="n">passage</span><span class="p">)</span>
+                  <span class="k">for</span> <span class="n">score</span><span class="p">,</span> <span class="n">passage</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">(</span><span class="n">scores</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">passages</span><span class="p">)</span> <span class="k">if</span> <span class="n">score</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">]</span>
+
+        <span class="c1"># Break score ties by source location for stable result ordering.</span>
+        <span class="c1"># Rank with full precision; round only the scores sent to the caller.</span>
         <span class="n">ranked</span><span class="o">.</span><span class="n">sort</span><span class="p">(</span><span class="n">key</span><span class="o">=</span><span class="k">lambda</span> <span class="n">item</span><span class="p">:</span> <span class="p">(</span><span class="o">-</span><span class="n">item</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="n">item</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span><span class="o">.</span><span class="n">path</span><span class="p">,</span> <span class="n">item</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span><span class="o">.</span><span class="n">start_line</span><span class="p">))</span>
+
+        <span class="c1"># Clamp the requested limit to 1–12 and cap excerpt size separately</span>
+        <span class="c1"># from the passage's original line range.</span>
         <span class="k">return</span> <span class="p">[</span><span class="nb">dict</span><span class="p">(</span><span class="n">path</span><span class="o">=</span><span class="n">p</span><span class="o">.</span><span class="n">path</span><span class="p">,</span> <span class="n">start_line</span><span class="o">=</span><span class="n">p</span><span class="o">.</span><span class="n">start_line</span><span class="p">,</span> <span class="n">end_line</span><span class="o">=</span><span class="n">p</span><span class="o">.</span><span class="n">end_line</span><span class="p">,</span>
                      <span class="n">excerpt</span><span class="o">=</span><span class="n">p</span><span class="o">.</span><span class="n">text</span><span class="p">[:</span><span class="mi">12000</span><span class="p">],</span> <span class="n">score</span><span class="o">=</span><span class="nb">round</span><span class="p">(</span><span class="n">score</span><span class="p">,</span> <span class="mi">3</span><span class="p">))</span>
                 <span class="k">for</span> <span class="n">score</span><span class="p">,</span> <span class="n">p</span> <span class="ow">in</span> <span class="n">ranked</span><span class="p">[:</span><span class="nb">max</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="nb">min</span><span class="p">(</span><span class="n">limit</span><span class="p">,</span> <span class="mi">12</span><span class="p">))]]</span>
 
     <span class="k">def</span><span class="w"> </span><span class="nf">read</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">path</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">start_line</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">1</span><span class="p">,</span> <span class="n">line_count</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">100</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">dict</span><span class="p">:</span>
+        <span class="c1"># Require an exact indexed path and recheck its resolved destination:</span>
+        <span class="c1"># a note may have been replaced with a symlink since indexing.</span>
         <span class="n">target</span> <span class="o">=</span> <span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">root</span> <span class="o">/</span> <span class="n">path</span><span class="p">)</span><span class="o">.</span><span class="n">resolve</span><span class="p">()</span>
         <span class="k">if</span> <span class="ow">not</span> <span class="n">target</span><span class="o">.</span><span class="n">is_relative_to</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">root</span><span class="p">)</span> <span class="ow">or</span> <span class="n">path</span> <span class="ow">not</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">files</span><span class="p">:</span>
             <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s1">'Only indexed Markdown notes inside the selected vault can be read.'</span><span class="p">)</span>
+        <span class="c1"># Read current contents, checking size again because notes can change</span>
+        <span class="c1"># independently of the in-memory search snapshot.</span>
         <span class="k">if</span> <span class="n">target</span><span class="o">.</span><span class="n">stat</span><span class="p">()</span><span class="o">.</span><span class="n">st_size</span> <span class="o">&gt;</span> <span class="mi">5_000_000</span><span class="p">:</span>
             <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s1">'Note exceeds the size limit; refresh the index.'</span><span class="p">)</span>
         <span class="n">lines</span> <span class="o">=</span> <span class="n">target</span><span class="o">.</span><span class="n">read_text</span><span class="p">(</span><span class="n">encoding</span><span class="o">=</span><span class="s1">'utf-8-sig'</span><span class="p">)</span><span class="o">.</span><span class="n">splitlines</span><span class="p">()</span>
+        <span class="c1"># Public line numbers are one-based; Python slices are zero-based.</span>
+        <span class="c1"># Clamp the request to at most 200 lines and stop at the end of the note.</span>
         <span class="n">start</span> <span class="o">=</span> <span class="nb">max</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="n">start_line</span><span class="p">)</span>
         <span class="n">end</span> <span class="o">=</span> <span class="nb">min</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">lines</span><span class="p">),</span> <span class="n">start</span> <span class="o">-</span> <span class="mi">1</span> <span class="o">+</span> <span class="nb">max</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="nb">min</span><span class="p">(</span><span class="n">line_count</span><span class="p">,</span> <span class="mi">200</span><span class="p">)))</span>
+        <span class="c1"># Include line labels for citation, then apply the character budget.</span>
+        <span class="c1"># A start beyond the end of the note produces an empty excerpt.</span>
         <span class="k">return</span> <span class="nb">dict</span><span class="p">(</span><span class="n">path</span><span class="o">=</span><span class="n">path</span><span class="p">,</span> <span class="n">start_line</span><span class="o">=</span><span class="n">start</span><span class="p">,</span> <span class="n">end_line</span><span class="o">=</span><span class="n">end</span><span class="p">,</span> <span class="n">total_lines</span><span class="o">=</span><span class="nb">len</span><span class="p">(</span><span class="n">lines</span><span class="p">),</span>
                     <span class="n">excerpt</span><span class="o">=</span><span class="s1">'</span><span class="se">\n</span><span class="s1">'</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="sa">f</span><span class="s1">'</span><span class="si">{</span><span class="n">i</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">1</span><span class="si">}</span><span class="s1">: </span><span class="si">{</span><span class="n">lines</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="si">}</span><span class="s1">'</span> <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">start</span> <span class="o">-</span> <span class="mi">1</span><span class="p">,</span> <span class="n">end</span><span class="p">))[:</span><span class="mi">24000</span><span class="p">])</span>
 </pre></div>
@@ -193,6 +235,57 @@ complete input list, including tool results, for follow-up questions. This
 history grows with the conversation, so clearing chat also resets API
 context. Duplicate source ranges are collapsed for display:</p>
 <div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="n">MODEL</span> <span class="o">=</span> <span class="s1">'gpt-6-luna'</span>
+</pre></div>
+</div>
+</section>
+<section id="measuring-usage-and-estimating-cost">
+<h2>Measuring usage and estimating cost<a class="headerlink" href="#measuring-usage-and-estimating-cost" title="Link to this heading">¶</a></h2>
+<p>API usage includes all model calls in a completed research run, including
+tool requests and repeated history. Output includes reasoning tokens; do not
+add them again. Local word counts or tiktoken estimates are not billing data.</p>
+<p>Standard USD rates per million tokens for gpt-6-luna, checked 2026-11-14:
+<a class="reference external" href="https://developers.openai.com/api/docs/pricing">https://developers.openai.com/api/docs/pricing</a>
+These estimates assume default 30-minute cache writes and standard service;
+account discounts, regional uplifts and failed runs are not included.
+Recheck these rates when changing models or service settings.</p>
+<p>OpenAI automatically caches eligible identical prompt prefixes. Keep tool
+schemas, their order and instructions stable, and append new conversation
+items after existing history. Recreating Python tool functions does not change
+their schema. Cache hits are not guaranteed; reported usage shows actual reuse.
+This uses the API’s default implicit caching and default cache lifetime:</p>
+<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="n">TOKEN_RATES</span> <span class="o">=</span> <span class="p">{</span><span class="s1">'gpt-6-luna'</span><span class="p">:</span> <span class="nb">dict</span><span class="p">(</span><span class="nb">input</span><span class="o">=</span><span class="mf">0.10</span><span class="p">,</span> <span class="n">cached</span><span class="o">=</span><span class="mf">0.01</span><span class="p">,</span> <span class="n">write</span><span class="o">=</span><span class="mf">0.125</span><span class="p">,</span> <span class="n">output</span><span class="o">=</span><span class="mf">0.50</span><span class="p">)}</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">summarize_usage</span><span class="p">(</span><span class="n">usage</span><span class="p">,</span> <span class="n">model</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="n">MODEL</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">dict</span><span class="p">:</span>
+    <span class="n">details</span> <span class="o">=</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">usage</span><span class="p">,</span> <span class="s1">'input_tokens_details'</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
+    <span class="n">cached</span> <span class="o">=</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">details</span><span class="p">,</span> <span class="s1">'cached_tokens'</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
+    <span class="n">written</span> <span class="o">=</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">details</span><span class="p">,</span> <span class="s1">'cache_write_tokens'</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
+    <span class="n">summary</span> <span class="o">=</span> <span class="nb">dict</span><span class="p">(</span><span class="n">requests</span><span class="o">=</span><span class="n">usage</span><span class="o">.</span><span class="n">requests</span><span class="p">,</span> <span class="n">input_tokens</span><span class="o">=</span><span class="n">usage</span><span class="o">.</span><span class="n">input_tokens</span><span class="p">,</span>
+                   <span class="n">output_tokens</span><span class="o">=</span><span class="n">usage</span><span class="o">.</span><span class="n">output_tokens</span><span class="p">,</span> <span class="n">cached_tokens</span><span class="o">=</span><span class="n">cached</span><span class="p">,</span>
+                   <span class="n">cache_write_tokens</span><span class="o">=</span><span class="n">written</span><span class="p">,</span> <span class="n">estimated_usd</span><span class="o">=</span><span class="kc">None</span><span class="p">)</span>
+    <span class="n">rates</span> <span class="o">=</span> <span class="n">TOKEN_RATES</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">model</span><span class="p">)</span>
+    <span class="c1"># Older SDKs may omit cache-write accounting. Show usage but avoid a</span>
+    <span class="c1"># misleading price when the input billing categories are unavailable.</span>
+    <span class="k">if</span> <span class="n">rates</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">cached</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">written</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="n">uncached</span> <span class="o">=</span> <span class="n">usage</span><span class="o">.</span><span class="n">input_tokens</span> <span class="o">-</span> <span class="n">cached</span> <span class="o">-</span> <span class="n">written</span>
+        <span class="k">if</span> <span class="n">uncached</span> <span class="o">&gt;=</span> <span class="mi">0</span><span class="p">:</span>
+            <span class="n">summary</span><span class="p">[</span><span class="s1">'estimated_usd'</span><span class="p">]</span> <span class="o">=</span> <span class="p">(</span>
+                <span class="n">uncached</span> <span class="o">*</span> <span class="n">rates</span><span class="p">[</span><span class="s1">'input'</span><span class="p">]</span> <span class="o">+</span> <span class="n">cached</span> <span class="o">*</span> <span class="n">rates</span><span class="p">[</span><span class="s1">'cached'</span><span class="p">]</span>
+                <span class="o">+</span> <span class="n">written</span> <span class="o">*</span> <span class="n">rates</span><span class="p">[</span><span class="s1">'write'</span><span class="p">]</span> <span class="o">+</span> <span class="n">usage</span><span class="o">.</span><span class="n">output_tokens</span> <span class="o">*</span> <span class="n">rates</span><span class="p">[</span><span class="s1">'output'</span><span class="p">]</span>
+            <span class="p">)</span> <span class="o">/</span> <span class="mi">1_000_000</span>
+    <span class="k">return</span> <span class="n">summary</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">show_usage</span><span class="p">(</span><span class="n">st</span><span class="p">,</span> <span class="n">usage</span><span class="p">:</span> <span class="nb">dict</span><span class="p">):</span>
+    <span class="n">cached</span> <span class="o">=</span> <span class="n">usage</span><span class="p">[</span><span class="s1">'cached_tokens'</span><span class="p">]</span>
+    <span class="n">written</span> <span class="o">=</span> <span class="n">usage</span><span class="p">[</span><span class="s1">'cache_write_tokens'</span><span class="p">]</span>
+    <span class="n">cache_label</span> <span class="o">=</span> <span class="sa">f</span><span class="s1">'</span><span class="si">{</span><span class="n">cached</span><span class="si">:</span><span class="s1">,</span><span class="si">}</span><span class="s1">'</span> <span class="k">if</span> <span class="n">cached</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="k">else</span> <span class="s1">'unreported'</span>
+    <span class="n">write_label</span> <span class="o">=</span> <span class="sa">f</span><span class="s1">'</span><span class="si">{</span><span class="n">written</span><span class="si">:</span><span class="s1">,</span><span class="si">}</span><span class="s1">'</span> <span class="k">if</span> <span class="n">written</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="k">else</span> <span class="s1">'unreported'</span>
+    <span class="n">cost</span> <span class="o">=</span> <span class="n">usage</span><span class="p">[</span><span class="s1">'estimated_usd'</span><span class="p">]</span>
+    <span class="n">price</span> <span class="o">=</span> <span class="sa">f</span><span class="s1">'Estimated cost: $</span><span class="si">{</span><span class="n">cost</span><span class="si">:</span><span class="s1">.6f</span><span class="si">}</span><span class="s1"> USD'</span> <span class="k">if</span> <span class="n">cost</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="k">else</span> <span class="s1">'Cost unavailable (missing rates or cache usage)'</span>
+    <span class="n">st</span><span class="o">.</span><span class="n">caption</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">usage</span><span class="p">[</span><span class="s1">'requests'</span><span class="p">]</span><span class="si">:</span><span class="s2">,</span><span class="si">}</span><span class="s2"> model calls · </span><span class="si">{</span><span class="n">usage</span><span class="p">[</span><span class="s1">'input_tokens'</span><span class="p">]</span><span class="si">:</span><span class="s2">,</span><span class="si">}</span><span class="s2"> input tokens "</span>
+               <span class="sa">f</span><span class="s2">"(cached: </span><span class="si">{</span><span class="n">cache_label</span><span class="si">}</span><span class="s2">; cache writes: </span><span class="si">{</span><span class="n">write_label</span><span class="si">}</span><span class="s2">) · "</span>
+               <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">usage</span><span class="p">[</span><span class="s1">'output_tokens'</span><span class="p">]</span><span class="si">:</span><span class="s2">,</span><span class="si">}</span><span class="s2"> output tokens · </span><span class="si">{</span><span class="n">price</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
 
 
 <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">answer</span><span class="p">(</span><span class="n">vault</span><span class="p">:</span> <span class="n">Vault</span><span class="p">,</span> <span class="n">history</span><span class="p">:</span> <span class="nb">list</span><span class="p">,</span> <span class="n">question</span><span class="p">:</span> <span class="nb">str</span><span class="p">):</span>
@@ -246,7 +339,8 @@ context. Duplicate source ranges are collapsed for display:</p>
     <span class="n">result</span> <span class="o">=</span> <span class="k">await</span> <span class="n">Runner</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="n">agent</span><span class="p">,</span> <span class="nb">input</span><span class="o">=</span><span class="n">history</span> <span class="o">+</span> <span class="p">[{</span><span class="s1">'role'</span><span class="p">:</span> <span class="s1">'user'</span><span class="p">,</span> <span class="s1">'content'</span><span class="p">:</span> <span class="n">question</span><span class="p">}],</span>
                               <span class="n">max_turns</span><span class="o">=</span><span class="mi">12</span><span class="p">,</span> <span class="n">run_config</span><span class="o">=</span><span class="n">RunConfig</span><span class="p">(</span><span class="n">tracing_disabled</span><span class="o">=</span><span class="kc">True</span><span class="p">))</span>
     <span class="n">unique</span> <span class="o">=</span> <span class="p">{(</span><span class="n">s</span><span class="p">[</span><span class="s1">'path'</span><span class="p">],</span> <span class="n">s</span><span class="p">[</span><span class="s1">'start_line'</span><span class="p">],</span> <span class="n">s</span><span class="p">[</span><span class="s1">'end_line'</span><span class="p">]):</span> <span class="n">s</span> <span class="k">for</span> <span class="n">s</span> <span class="ow">in</span> <span class="n">sources</span><span class="p">}</span>
-    <span class="k">return</span> <span class="nb">str</span><span class="p">(</span><span class="n">result</span><span class="o">.</span><span class="n">final_output</span><span class="p">),</span> <span class="n">result</span><span class="o">.</span><span class="n">to_input_list</span><span class="p">(),</span> <span class="nb">list</span><span class="p">(</span><span class="n">unique</span><span class="o">.</span><span class="n">values</span><span class="p">())</span>
+    <span class="n">usage</span> <span class="o">=</span> <span class="n">summarize_usage</span><span class="p">(</span><span class="n">result</span><span class="o">.</span><span class="n">context_wrapper</span><span class="o">.</span><span class="n">usage</span><span class="p">)</span>
+    <span class="k">return</span> <span class="nb">str</span><span class="p">(</span><span class="n">result</span><span class="o">.</span><span class="n">final_output</span><span class="p">),</span> <span class="n">result</span><span class="o">.</span><span class="n">to_input_list</span><span class="p">(),</span> <span class="nb">list</span><span class="p">(</span><span class="n">unique</span><span class="o">.</span><span class="n">values</span><span class="p">()),</span> <span class="n">usage</span>
 </pre></div>
 </div>
 </section>
@@ -284,8 +378,22 @@ for offline tests without launching Streamlit or requiring an API key:</p>
 <div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="k">def</span><span class="w"> </span><span class="nf">main</span><span class="p">():</span>
     <span class="kn">import</span><span class="w"> </span><span class="nn">streamlit</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">st</span>
 
-    <span class="n">st</span><span class="o">.</span><span class="n">set_page_config</span><span class="p">(</span><span class="n">page_title</span><span class="o">=</span><span class="s1">'Obsidian Chat'</span><span class="p">,</span> <span class="n">page_icon</span><span class="o">=</span><span class="s1">'📚'</span><span class="p">,</span> <span class="n">layout</span><span class="o">=</span><span class="s1">'wide'</span><span class="p">)</span>
-    <span class="n">st</span><span class="o">.</span><span class="n">title</span><span class="p">(</span><span class="s1">'📚 Obsidian Chat'</span><span class="p">)</span>
+    <span class="n">page_title</span> <span class="o">=</span> <span class="s1">'Obsidian Find'</span>
+    <span class="n">st</span><span class="o">.</span><span class="n">set_page_config</span><span class="p">(</span><span class="n">page_title</span><span class="o">=</span><span class="n">page_title</span><span class="p">,</span> <span class="n">page_icon</span><span class="o">=</span><span class="s1">'📚'</span><span class="p">,</span> <span class="n">layout</span><span class="o">=</span><span class="s1">'wide'</span><span class="p">)</span>
+
+    <span class="nd">@st</span><span class="o">.</span><span class="n">cache_data</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">print_banner</span><span class="p">():</span>
+        <span class="nb">print</span><span class="p">(</span><span class="s2">"""</span>
+<span class="s2">         _____     ____  ____  _  _  ____</span>
+<span class="s2">        (  _  )___( ___)(_  _)( </span><span class="se">\\</span><span class="s2">( )(  _ </span><span class="se">\\</span>
+<span class="s2">         )(_)((___))__)  _)(_  )  (  )(_) )</span>
+<span class="s2">        (_____)   (__)  (____)(_)</span><span class="se">\\</span><span class="s2">_)(____/</span>
+<span class="s2">        """</span><span class="p">)</span>
+        <span class="k">return</span> <span class="mi">1</span>
+
+    <span class="n">print_banner</span><span class="p">()</span>
+
+    <span class="n">st</span><span class="o">.</span><span class="n">title</span><span class="p">(</span><span class="s1">'📚 '</span> <span class="o">+</span> <span class="n">page_title</span><span class="p">)</span>
     <span class="n">st</span><span class="o">.</span><span class="n">caption</span><span class="p">(</span><span class="s1">'Ask questions, find notes, and follow the sources in your Markdown vault.'</span><span class="p">)</span>
 
     <span class="k">for</span> <span class="n">key</span><span class="p">,</span> <span class="n">default</span> <span class="ow">in</span> <span class="p">[(</span><span class="s1">'messages'</span><span class="p">,</span> <span class="p">[]),</span> <span class="p">(</span><span class="s1">'history'</span><span class="p">,</span> <span class="p">[]),</span> <span class="p">(</span><span class="s1">'vault'</span><span class="p">,</span> <span class="kc">None</span><span class="p">)]:</span>
@@ -317,6 +425,7 @@ for offline tests without launching Streamlit or requiring an API key:</p>
             <span class="n">st</span><span class="o">.</span><span class="n">caption</span><span class="p">(</span><span class="s1">'Refresh after editing notes. Refreshing clears this chat.'</span><span class="p">)</span>
         <span class="n">st</span><span class="o">.</span><span class="n">divider</span><span class="p">()</span>
         <span class="n">st</span><span class="o">.</span><span class="n">caption</span><span class="p">(</span><span class="sa">f</span><span class="s1">'Model: </span><span class="si">{</span><span class="n">MODEL</span><span class="si">}</span><span class="s1">'</span><span class="p">)</span>
+        <span class="n">st</span><span class="o">.</span><span class="n">caption</span><span class="p">(</span><span class="s1">'Costs estimate completed answers at standard USD rates, including cache writes. Failed runs and account-specific charges are excluded.'</span><span class="p">)</span>
         <span class="n">st</span><span class="o">.</span><span class="n">caption</span><span class="p">(</span><span class="s1">'Search runs locally. Questions and retrieved note excerpts are sent to OpenAI. SDK tracing is disabled. Notes are never modified.'</span><span class="p">)</span>
         <span class="k">if</span> <span class="n">st</span><span class="o">.</span><span class="n">button</span><span class="p">(</span><span class="s1">'Clear chat'</span><span class="p">):</span>
             <span class="n">st</span><span class="o">.</span><span class="n">session_state</span><span class="o">.</span><span class="n">messages</span> <span class="o">=</span> <span class="p">[]</span>
@@ -328,6 +437,8 @@ for offline tests without launching Streamlit or requiring an API key:</p>
         <span class="k">with</span> <span class="n">st</span><span class="o">.</span><span class="n">chat_message</span><span class="p">(</span><span class="n">message</span><span class="p">[</span><span class="s1">'role'</span><span class="p">]):</span>
             <span class="n">st</span><span class="o">.</span><span class="n">markdown</span><span class="p">(</span><span class="n">message</span><span class="p">[</span><span class="s1">'content'</span><span class="p">])</span>
             <span class="n">show_sources</span><span class="p">(</span><span class="n">st</span><span class="p">,</span> <span class="n">vault</span><span class="p">,</span> <span class="n">message</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s1">'sources'</span><span class="p">,</span> <span class="p">[]))</span>
+            <span class="k">if</span> <span class="s1">'usage'</span> <span class="ow">in</span> <span class="n">message</span><span class="p">:</span>
+                <span class="n">show_usage</span><span class="p">(</span><span class="n">st</span><span class="p">,</span> <span class="n">message</span><span class="p">[</span><span class="s1">'usage'</span><span class="p">])</span>
 
     <span class="n">ready</span> <span class="o">=</span> <span class="n">vault</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="nb">bool</span><span class="p">(</span><span class="n">vault</span><span class="o">.</span><span class="n">files</span><span class="p">)</span> <span class="ow">and</span> <span class="nb">bool</span><span class="p">(</span><span class="n">os</span><span class="o">.</span><span class="n">getenv</span><span class="p">(</span><span class="s1">'OPENAI_API_KEY'</span><span class="p">))</span>
     <span class="k">if</span> <span class="ow">not</span> <span class="n">os</span><span class="o">.</span><span class="n">getenv</span><span class="p">(</span><span class="s1">'OPENAI_API_KEY'</span><span class="p">):</span>
@@ -344,11 +455,13 @@ for offline tests without launching Streamlit or requiring an API key:</p>
         <span class="k">with</span> <span class="n">st</span><span class="o">.</span><span class="n">chat_message</span><span class="p">(</span><span class="s1">'assistant'</span><span class="p">):</span>
             <span class="k">try</span><span class="p">:</span>
                 <span class="k">with</span> <span class="n">st</span><span class="o">.</span><span class="n">spinner</span><span class="p">(</span><span class="s1">'Searching your notes…'</span><span class="p">):</span>
-                    <span class="n">response</span><span class="p">,</span> <span class="n">history</span><span class="p">,</span> <span class="n">sources</span> <span class="o">=</span> <span class="n">asyncio</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="n">answer</span><span class="p">(</span><span class="n">vault</span><span class="p">,</span> <span class="n">st</span><span class="o">.</span><span class="n">session_state</span><span class="o">.</span><span class="n">history</span><span class="p">,</span> <span class="n">prompt</span><span class="p">))</span>
+                    <span class="n">response</span><span class="p">,</span> <span class="n">history</span><span class="p">,</span> <span class="n">sources</span><span class="p">,</span> <span class="n">usage</span> <span class="o">=</span> <span class="n">asyncio</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="n">answer</span><span class="p">(</span><span class="n">vault</span><span class="p">,</span> <span class="n">st</span><span class="o">.</span><span class="n">session_state</span><span class="o">.</span><span class="n">history</span><span class="p">,</span> <span class="n">prompt</span><span class="p">))</span>
                 <span class="n">st</span><span class="o">.</span><span class="n">session_state</span><span class="o">.</span><span class="n">history</span> <span class="o">=</span> <span class="n">history</span>
-                <span class="n">st</span><span class="o">.</span><span class="n">session_state</span><span class="o">.</span><span class="n">messages</span><span class="o">.</span><span class="n">append</span><span class="p">({</span><span class="s1">'role'</span><span class="p">:</span> <span class="s1">'assistant'</span><span class="p">,</span> <span class="s1">'content'</span><span class="p">:</span> <span class="n">response</span><span class="p">,</span> <span class="s1">'sources'</span><span class="p">:</span> <span class="n">sources</span><span class="p">})</span>
+                <span class="n">st</span><span class="o">.</span><span class="n">session_state</span><span class="o">.</span><span class="n">messages</span><span class="o">.</span><span class="n">append</span><span class="p">({</span><span class="s1">'role'</span><span class="p">:</span> <span class="s1">'assistant'</span><span class="p">,</span> <span class="s1">'content'</span><span class="p">:</span> <span class="n">response</span><span class="p">,</span>
+                                                  <span class="s1">'sources'</span><span class="p">:</span> <span class="n">sources</span><span class="p">,</span> <span class="s1">'usage'</span><span class="p">:</span> <span class="n">usage</span><span class="p">})</span>
                 <span class="n">st</span><span class="o">.</span><span class="n">markdown</span><span class="p">(</span><span class="n">response</span><span class="p">)</span>
                 <span class="n">show_sources</span><span class="p">(</span><span class="n">st</span><span class="p">,</span> <span class="n">vault</span><span class="p">,</span> <span class="n">sources</span><span class="p">)</span>
+                <span class="n">show_usage</span><span class="p">(</span><span class="n">st</span><span class="p">,</span> <span class="n">usage</span><span class="p">)</span>
             <span class="k">except</span> <span class="ne">Exception</span> <span class="k">as</span> <span class="n">exc</span><span class="p">:</span>
                 <span class="n">st</span><span class="o">.</span><span class="n">session_state</span><span class="o">.</span><span class="n">messages</span><span class="o">.</span><span class="n">pop</span><span class="p">()</span>
                 <span class="n">st</span><span class="o">.</span><span class="n">error</span><span class="p">(</span><span class="sa">f</span><span class="s1">'Request failed (</span><span class="si">{</span><span class="nb">type</span><span class="p">(</span><span class="n">exc</span><span class="p">)</span><span class="o">.</span><span class="vm">__name__</span><span class="si">}</span><span class="s1">). Check your connection, API quota, and access to </span><span class="si">{</span><span class="n">MODEL</span><span class="si">}</span><span class="s1">, then submit again.'</span><span class="p">)</span>
@@ -401,6 +514,7 @@ retrieval module and the interactive application:</p>
 <li class="toctree-l2"><a class="reference internal" href="#vocabulary-and-passage-representation">Vocabulary and passage representation</a></li>
 <li class="toctree-l2"><a class="reference internal" href="#building-and-querying-the-local-index">Building and querying the local index</a></li>
 <li class="toctree-l2"><a class="reference internal" href="#giving-the-agent-bounded-research-tools">Giving the agent bounded research tools</a></li>
+<li class="toctree-l2"><a class="reference internal" href="#measuring-usage-and-estimating-cost">Measuring usage and estimating cost</a></li>
 <li class="toctree-l2"><a class="reference internal" href="#presenting-the-retrieved-evidence">Presenting the retrieved evidence</a></li>
 <li class="toctree-l2"><a class="reference internal" href="#managing-a-streamlit-conversation">Managing a Streamlit conversation</a></li>
 <li class="toctree-l2"><a class="reference internal" href="#entry-point">Entry point</a></li>
