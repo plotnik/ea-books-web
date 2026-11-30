@@ -4,7 +4,7 @@
  * и скопировать на netlify
  */
 
-@Grab('info.picocli:picocli-groovy:4.7.1')
+@Grab('info.picocli:picocli-groovy:4.7.7')
 import picocli.CommandLine
 import static picocli.CommandLine.*
 import java.util.concurrent.Callable;
