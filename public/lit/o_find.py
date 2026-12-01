@@ -33,8 +33,12 @@
 # are sent to OpenAI. The program never writes to notes, and SDK tracing is
 # disabled.
 #
-# Retrieval uses rank-bm25 alongside the standard library; UI and SDK
-# dependencies are loaded only when needed::
+# Retrieval uses `rank-bm25`_ alongside the standard library; UI and SDK
+# dependencies are loaded only when needed.
+#
+# .. _rank-bm25: https://github.com/dorianbrown/rank_bm25
+#
+# ::
 
 import asyncio
 from urllib.parse import quote
@@ -88,7 +92,7 @@ class Passage:
 #
 # Search uses BM25-style scoring: uncommon matching terms count more, repeated
 # terms have diminishing returns, and document length is normalized. The
-# rank-bm25 implementation uses BM25L with k1=1.5, b=0.75 and delta=0,
+# ``rank-bm25`` implementation uses BM25L with ``k1=1.5``, ``b=0.75`` and ``delta=0``,
 # preserving the original scoring formula. Only matching passages are returned, with a
 # maximum of twelve results. This is lexical retrieval: the agent must try
 # synonyms when the user's wording differs from the notes. An empty result
@@ -101,30 +105,37 @@ class Passage:
 # contents, so refresh after editing notes to keep search and citations aligned::
 
 class Vault:
-    
+  
+# Building the vault snapshot
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#
+# The constructor records each readable note by its vault-relative path.
+# Passages retain their original line numbers so search results can point
+# back to the note even when two passages overlap::
+
     def __init__(self, folder: str):
-        
+      
         # Resolve the root once so indexing and later reads share the same base.
         self.root = Path(folder).expanduser().resolve()
         if not self.root.is_dir():
             raise ValueError('Choose an existing folder on the machine running Streamlit.')
-            
+          
         self.passages: list[Passage] = []
         self.files: set[str] = set()
         self.warnings: list[str] = []
-        
+      
         for directory, dirs, files in os.walk(self.root, followlinks=False):
-            
+          
             # Mutating dirs in place prunes os.walk's remaining traversal.
             # Sorting both directories and files makes the snapshot repeatable.
             dirs[:] = sorted(d for d in dirs if not d.startswith('.') and not Path(directory, d).is_symlink())
-            
+          
             for name in sorted(files):
                 path = Path(directory, name)
                 if path.suffix.lower() != '.md' or name.startswith('.') or path.is_symlink():
                     continue
                 relative = path.relative_to(self.root).as_posix()
-                
+              
                 try:
                     if path.stat().st_size > 5_000_000:
                         self.warnings.append(f'Skipped large note: {relative}')
@@ -134,25 +145,31 @@ class Vault:
                 except (OSError, UnicodeError):
                     self.warnings.append(f'Could not read: {relative}')
                     continue
-                    
+                  
                 self.files.add(relative)
-                
+              
                 # Keep source line numbers while overlapping adjacent passages
                 # by 20 lines, so a boundary is less likely to split evidence.
                 for start in range(0, len(lines), 40):
                     chunk = lines[start:start + 60]
                     text = '\n'.join(chunk)
-                    
+                  
                     # Weight the relative path three times: folder and note
                     # names can identify a topic even when its text is brief.
                     self.passages.append(Passage(relative, start + 1, start + len(chunk), text,
                                                  Counter(tokens(text) + tokens(relative) * 3)))
-                    
+                  
         # BM25L with delta=0 retains our positive IDF and term saturation.
         # Counter.elements() restores repeated tokens, including path weights.
         # The library requires a nonempty corpus; an empty vault has no index.
         self.bm25 = BM25L([list(p.terms.elements()) for p in self.passages],
                           k1=1.5, b=0.75, delta=0) if self.passages else None
+
+# Ranking passages for a query
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#
+# Search scores each passage against the distinct terms in the query.
+# When scores tie, the path and starting line give results a stable order::
 
     def search(self, query: str, limit: int = 6) -> list[dict]:
         # Repeated query words should not give a term additional influence.
@@ -169,12 +186,19 @@ class Vault:
         # Break score ties by source location for stable result ordering.
         # Rank with full precision; round only the scores sent to the caller.
         ranked.sort(key=lambda item: (-item[0], item[1].path, item[1].start_line))
-        
+      
         # Clamp the requested limit to 1–12 and cap excerpt size separately
         # from the passage's original line range.
         return [dict(path=p.path, start_line=p.start_line, end_line=p.end_line,
                      excerpt=p.text[:12000], score=round(score, 3))
                 for score, p in ranked[:max(1, min(limit, 12))]]
+
+# Reading a source range
+# ~~~~~~~~~~~~~~~~~~~~~~
+#
+# A search result identifies where to look. To show the surrounding context,
+# read the indexed note from disk and label each line with its one-based
+# number so the reader can check a citation::
 
     def read(self, path: str, start_line: int = 1, line_count: int = 100) -> dict:
         # Require an exact indexed path and recheck its resolved destination:
@@ -241,6 +265,13 @@ MODEL = 'gpt-6-luna'
 TOKEN_RATES = {'gpt-6-luna': dict(input=0.10, cached=0.01, write=0.125, output=0.50)}
 
 
+# Calculating the cost of a run
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#
+# The SDK reports cached reads and cache writes as part of total input.
+# Subtract both before pricing the remaining input. The summary includes
+# a cost estimate only when the rates and token breakdown support one::
+
 def summarize_usage(usage, model: str = MODEL) -> dict:
     details = getattr(usage, 'input_tokens_details', None)
     cached = getattr(details, 'cached_tokens', None)
@@ -261,6 +292,13 @@ def summarize_usage(usage, model: str = MODEL) -> dict:
     return summary
 
 
+# Displaying usage in the chat
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#
+# The caption puts model calls, token counts, and estimated cost together.
+# An unreported cache count is displayed explicitly so readers can
+# distinguish a missing measurement from a measured zero::
+
 def show_usage(st, usage: dict):
     cached = usage['cached_tokens']
     written = usage['cache_write_tokens']
@@ -272,6 +310,14 @@ def show_usage(st, usage: dict):
                f"(cached: {cache_label}; cache writes: {write_label}) · "
                f"{usage['output_tokens']:,} output tokens · {price}")
 
+
+# Answering a question from the vault
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+#
+# Each question starts a research run with the conversation history and
+# two tools bound to the selected vault. The caller receives the answer,
+# history for the next turn, distinct source ranges for inspection, and
+# usage for this run::
 
 async def answer(vault: Vault, history: list, question: str):
     from agents import Agent, Runner, RunConfig, function_tool
@@ -370,7 +416,7 @@ def main():
 
     page_title = 'Obsidian Find'
     st.set_page_config(page_title=page_title, page_icon='📚', layout='wide')
-    
+  
     @st.cache_data
     def print_banner():
         print("""
@@ -380,7 +426,7 @@ def main():
         (_____)   (__)  (____)(_)\\_)(____/  
         """)
         return 1
-    
+  
     print_banner()
 
     st.title('📚 ' + page_title)
