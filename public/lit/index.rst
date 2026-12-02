@@ -12,6 +12,7 @@ Literate Programs
 
    note_openai.py
    o_find.py
+   chapter_argument.py
    research_cli.py
    mm2puml.py
    book_lc.py
@@ -79,7 +80,6 @@ Literate Programs
    clean_youtube.py
    youtube_transcript.py
    fw_picture.py
-   chapter_argument.py
    checkers.py
    fonts.py
    PersistedList.py
