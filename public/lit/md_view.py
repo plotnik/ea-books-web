@@ -47,6 +47,10 @@ else:
 
     md_files = [f for f in os.listdir('.') if f.endswith('.md') and not f.endswith('.q.md')]
 
+if len(md_files)==0:
+    st.error("There are no Markdown files in this folder. You can check **Questions only** toggle.")
+    st.stop()
+    
 # Sort files based on their modification time
 #
 # ::
@@ -79,7 +83,7 @@ if os.path.exists(query_file_path):
     st.write("### Query")      
     st.write(prefix_lines(query, "> "))     
     st.write("---");
-    
+  
 # Check if summary file exists.
 #
 # ::
@@ -91,7 +95,7 @@ if os.path.exists(summary_file_path):
     st.write("### Summary")     
     st.write(prefix_lines(summary, "> ")) 
     st.write("---");
-    
+  
 # Read the contents of selected file
 #
 # ::
@@ -116,6 +120,8 @@ if st.sidebar.button("Save HTML", use_container_width=True):
     st.toast(f"HTML file saved")  
 
 # Summarize
+#
+# ::
 
 prompt_summarize = """You will be provided with statements in markdown,
 and your task is to summarize the content you are provided.
@@ -124,18 +130,18 @@ and your task is to summarize the content you are provided.
 from openai import OpenAI
 
 class OpenAI_Helper:
-     
+   
     def __init__(self):
         self.client = OpenAI()
         self.llm_model = "gpt-5-mini"
-        
+      
     def call_llm(self, input_text, prompt):
         response = self.client.responses.create(
             model=self.llm_model,
             instructions=prompt,
             input=input_text
         )
-    
+  
         return response.output_text
 
 openai_helper = OpenAI_Helper()
@@ -143,6 +149,6 @@ openai_helper = OpenAI_Helper()
 def summarize(md_text, filename):
     summary = openai_helper.call_llm(md_text, prompt_summarize)
     print(summary)
-    
+  
 if st.sidebar.button("Summarize", use_container_width=True):
     summarize(md_text, selected_file[:-3])

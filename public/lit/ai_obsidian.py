@@ -20,8 +20,9 @@
 #    :header: "Name", "URL"
 #    :widths: 10 30
 #
-#    "OpenAI API Examples", https://platform.openai.com/examples
-#
+#    "OpenAI Model Pricing", https://platform.openai.com/docs/pricing#latest-models
+#    "Gemini Model Pricing", https://cloud.google.com/gemini-enterprise-agent-platform/generative-ai/pricing
+#   
 # ::
 
 import os
@@ -35,6 +36,8 @@ import streamlit as st
 from PersistedList import PersistedList
 
 # Print banner in ASCII graphics
+#
+# ::
 
 st.set_page_config(
     page_title="O-AI"
@@ -79,11 +82,12 @@ prompt = prompt_files[prompt_name].read_text(encoding="utf-8")
 
 # Prices are USD per 1 million input/output tokens.
 llm_prices = {
-    "gemini-4-argon": (2.00, 10.00),
+    "gemini-4-neon": (3.00, 15.00),    
+    "gemini-4-carbon": (2.00, 10.00),
     "gemini-3.8-flash": (0.75, 3.75),
     "gpt-6-luna": (0.10, 0.50),
     "gpt-6.1-terra": (1.00, 5.00),
-    "gpt-6.1-sol": (2.00, 10.00),
+    "gpt-6.2-sol": (2.00, 10.00),
 }
 llm_models = list(llm_prices.keys())
 llm_models_persisted = PersistedList(".o-ai")
@@ -218,6 +222,8 @@ def calculate_cost(result: LLMResult) -> float:
 
 estimated_tokens = count_tokens(text) + count_tokens(prompt.strip())
 st.sidebar.write(f"Estimated input tokens: `{estimated_tokens:,}`")
+estimated_cents = round(llm_prices[llm_model][0]*estimated_tokens / 10000, 5)
+st.sidebar.write(f"Estimated cents: `{estimated_cents:,}`")
 
 # Process and display the result
 # ------------------------------

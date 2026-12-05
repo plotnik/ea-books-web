@@ -71,7 +71,11 @@
 </div>
 <p>Find all files in the current directory with a <code class="docutils literal notranslate"><span class="pre">.md</span></code> extension (these may contain LLM-generated text).</p>
 <p>Exclude any question files with the <code class="docutils literal notranslate"><span class="pre">.q.md</span></code> suffix. If a response file corresponds to a specific question, that question will be stored separately in a file sharing the same base name and ending in <code class="docutils literal notranslate"><span class="pre">.q.md</span></code>; do not include those <code class="docutils literal notranslate"><span class="pre">.q.md</span></code> files in the final list.</p>
-<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="n">md_files</span> <span class="o">=</span> <span class="p">[</span><span class="n">f</span> <span class="k">for</span> <span class="n">f</span> <span class="ow">in</span> <span class="n">os</span><span class="o">.</span><span class="n">listdir</span><span class="p">(</span><span class="s1">'.'</span><span class="p">)</span> <span class="k">if</span> <span class="n">f</span><span class="o">.</span><span class="n">endswith</span><span class="p">(</span><span class="s1">'.md'</span><span class="p">)</span> <span class="ow">and</span> <span class="ow">not</span> <span class="n">f</span><span class="o">.</span><span class="n">endswith</span><span class="p">(</span><span class="s1">'.q.md'</span><span class="p">)]</span>
+<div class="highlight-default notranslate"><div class="highlight"><pre><span></span>    <span class="n">md_files</span> <span class="o">=</span> <span class="p">[</span><span class="n">f</span> <span class="k">for</span> <span class="n">f</span> <span class="ow">in</span> <span class="n">os</span><span class="o">.</span><span class="n">listdir</span><span class="p">(</span><span class="s1">'.'</span><span class="p">)</span> <span class="k">if</span> <span class="n">f</span><span class="o">.</span><span class="n">endswith</span><span class="p">(</span><span class="s1">'.md'</span><span class="p">)</span> <span class="ow">and</span> <span class="ow">not</span> <span class="n">f</span><span class="o">.</span><span class="n">endswith</span><span class="p">(</span><span class="s1">'.q.md'</span><span class="p">)]</span>
+
+<span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">md_files</span><span class="p">)</span><span class="o">==</span><span class="mi">0</span><span class="p">:</span>
+    <span class="n">st</span><span class="o">.</span><span class="n">error</span><span class="p">(</span><span class="s2">"There are no Markdown files in this folder. You can check **Questions only** toggle."</span><span class="p">)</span>
+    <span class="n">st</span><span class="o">.</span><span class="n">stop</span><span class="p">()</span>
 </pre></div>
 </div>
 <p>Sort files based on their modification time</p>
@@ -190,6 +194,7 @@
 <ul class="current">
 <li class="toctree-l1"><a class="reference internal" href="note_openai.py.html">Note-OpenAI</a></li>
 <li class="toctree-l1"><a class="reference internal" href="o_find.py.html">Obsidian Find</a></li>
+<li class="toctree-l1"><a class="reference internal" href="ai_obsidian.py.html">Obsidian-AI</a></li>
 <li class="toctree-l1"><a class="reference internal" href="chapter_argument.py.html">Chapter Argument</a></li>
 <li class="toctree-l1"><a class="reference internal" href="research_cli.py.html">Research Agent</a></li>
 <li class="toctree-l1"><a class="reference internal" href="mm2puml.py.html">Mermaid to PlantUML</a></li>
@@ -209,7 +214,6 @@
 <li class="toctree-l1"><a class="reference internal" href="md_utils.py.html">Markdown Utils</a></li>
 <li class="toctree-l1"><a class="reference internal" href="qr_code.py.html">QR-Code</a></li>
 <li class="toctree-l1"><a class="reference internal" href="o_chat.py.html">Obsidian Chat (LI)</a></li>
-<li class="toctree-l1"><a class="reference internal" href="ai_obsidian.py.html">Obsidian-AI</a></li>
 <li class="toctree-l1"><a class="reference internal" href="o_ed.py.html">Obsidian Web Editor</a></li>
 <li class="toctree-l1"><a class="reference internal" href="o-bases.py.html">Obsidian Bases</a></li>
 <li class="toctree-l1"><a class="reference internal" href="alchem.py.html">Reflect DB Schema</a></li>

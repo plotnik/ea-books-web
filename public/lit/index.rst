@@ -12,6 +12,7 @@ Literate Programs
 
    note_openai.py
    o_find.py
+   ai_obsidian.py
    chapter_argument.py
    research_cli.py
    mm2puml.py
@@ -33,7 +34,6 @@ Literate Programs
    md_utils.py
    qr_code.py
    o_chat.py
-   ai_obsidian.py
    o_ed.py
    o-bases.py
    alchem.py

@@ -15,8 +15,8 @@
     <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
     <link rel="index" title="Index" href="genindex.html" />
     <link rel="search" title="Search" href="search.html" />
-    <link rel="next" title="Obsidian Web Editor" href="o_ed.py.html" />
-    <link rel="prev" title="Obsidian Chat (LI)" href="o_chat.py.html" />
+    <link rel="next" title="Chapter Argument" href="chapter_argument.py.html" />
+    <link rel="prev" title="Obsidian Find" href="o_find.py.html" />
    
   <link rel="stylesheet" href="_static/custom.css" type="text/css" />
   
@@ -57,8 +57,11 @@
 </tr>
 </thead>
 <tbody>
-<tr class="row-even"><td><p>OpenAI API Examples</p></td>
-<td><p><a class="reference external" href="https://platform.openai.com/examples">https://platform.openai.com/examples</a></p></td>
+<tr class="row-even"><td><p>OpenAI Model Pricing</p></td>
+<td><p><a class="reference external" href="https://platform.openai.com/docs/pricing#latest-models">https://platform.openai.com/docs/pricing#latest-models</a></p></td>
+</tr>
+<tr class="row-odd"><td><p>Gemini Model Pricing</p></td>
+<td><p><a class="reference external" href="https://cloud.google.com/gemini-enterprise-agent-platform/generative-ai/pricing">https://cloud.google.com/gemini-enterprise-agent-platform/generative-ai/pricing</a></p></td>
 </tr>
 </tbody>
 </table>
@@ -114,11 +117,12 @@ Remember selected prompt names separately from model names.</p>
 
 <span class="c1"># Prices are USD per 1 million input/output tokens.</span>
 <span class="n">llm_prices</span> <span class="o">=</span> <span class="p">{</span>
-    <span class="s2">"gemini-4-argon"</span><span class="p">:</span> <span class="p">(</span><span class="mf">2.00</span><span class="p">,</span> <span class="mf">10.00</span><span class="p">),</span>
+    <span class="s2">"gemini-4-neon"</span><span class="p">:</span> <span class="p">(</span><span class="mf">3.00</span><span class="p">,</span> <span class="mf">15.00</span><span class="p">),</span>
+    <span class="s2">"gemini-4-carbon"</span><span class="p">:</span> <span class="p">(</span><span class="mf">2.00</span><span class="p">,</span> <span class="mf">10.00</span><span class="p">),</span>
     <span class="s2">"gemini-3.8-flash"</span><span class="p">:</span> <span class="p">(</span><span class="mf">0.75</span><span class="p">,</span> <span class="mf">3.75</span><span class="p">),</span>
     <span class="s2">"gpt-6-luna"</span><span class="p">:</span> <span class="p">(</span><span class="mf">0.10</span><span class="p">,</span> <span class="mf">0.50</span><span class="p">),</span>
     <span class="s2">"gpt-6.1-terra"</span><span class="p">:</span> <span class="p">(</span><span class="mf">1.00</span><span class="p">,</span> <span class="mf">5.00</span><span class="p">),</span>
-    <span class="s2">"gpt-6.1-sol"</span><span class="p">:</span> <span class="p">(</span><span class="mf">2.00</span><span class="p">,</span> <span class="mf">10.00</span><span class="p">),</span>
+    <span class="s2">"gpt-6.2-sol"</span><span class="p">:</span> <span class="p">(</span><span class="mf">2.00</span><span class="p">,</span> <span class="mf">10.00</span><span class="p">),</span>
 <span class="p">}</span>
 <span class="n">llm_models</span> <span class="o">=</span> <span class="nb">list</span><span class="p">(</span><span class="n">llm_prices</span><span class="o">.</span><span class="n">keys</span><span class="p">())</span>
 <span class="n">llm_models_persisted</span> <span class="o">=</span> <span class="n">PersistedList</span><span class="p">(</span><span class="s2">".o-ai"</span><span class="p">)</span>
@@ -323,6 +327,13 @@ Pre-request token counts are estimates; cost uses reported usage.</p>
 <ul class="current">
 <li class="toctree-l1"><a class="reference internal" href="note_openai.py.html">Note-OpenAI</a></li>
 <li class="toctree-l1"><a class="reference internal" href="o_find.py.html">Obsidian Find</a></li>
+<li class="toctree-l1 current"><a class="current reference internal" href="#">Obsidian-AI</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="#prompts-and-models">Prompts and models</a></li>
+<li class="toctree-l2"><a class="reference internal" href="#obsidian-notes">Obsidian notes</a></li>
+<li class="toctree-l2"><a class="reference internal" href="#llm-clients-and-pricing">LLM clients and pricing</a></li>
+<li class="toctree-l2"><a class="reference internal" href="#process-and-display-the-result">Process and display the result</a></li>
+</ul>
+</li>
 <li class="toctree-l1"><a class="reference internal" href="chapter_argument.py.html">Chapter Argument</a></li>
 <li class="toctree-l1"><a class="reference internal" href="research_cli.py.html">Research Agent</a></li>
 <li class="toctree-l1"><a class="reference internal" href="mm2puml.py.html">Mermaid to PlantUML</a></li>
@@ -342,13 +353,6 @@ Pre-request token counts are estimates; cost uses reported usage.</p>
 <li class="toctree-l1"><a class="reference internal" href="md_utils.py.html">Markdown Utils</a></li>
 <li class="toctree-l1"><a class="reference internal" href="qr_code.py.html">QR-Code</a></li>
 <li class="toctree-l1"><a class="reference internal" href="o_chat.py.html">Obsidian Chat (LI)</a></li>
-<li class="toctree-l1 current"><a class="current reference internal" href="#">Obsidian-AI</a><ul>
-<li class="toctree-l2"><a class="reference internal" href="#prompts-and-models">Prompts and models</a></li>
-<li class="toctree-l2"><a class="reference internal" href="#obsidian-notes">Obsidian notes</a></li>
-<li class="toctree-l2"><a class="reference internal" href="#llm-clients-and-pricing">LLM clients and pricing</a></li>
-<li class="toctree-l2"><a class="reference internal" href="#process-and-display-the-result">Process and display the result</a></li>
-</ul>
-</li>
 <li class="toctree-l1"><a class="reference internal" href="o_ed.py.html">Obsidian Web Editor</a></li>
 <li class="toctree-l1"><a class="reference internal" href="o-bases.py.html">Obsidian Bases</a></li>
 <li class="toctree-l1"><a class="reference internal" href="alchem.py.html">Reflect DB Schema</a></li>
@@ -402,8 +406,8 @@ Pre-request token counts are estimates; cost uses reported usage.</p>
 <h3>Related Topics</h3>
 <ul>
   <li><a href="index.html">Documentation overview</a><ul>
-      <li>Previous: <a href="o_chat.py.html" title="previous chapter">Obsidian Chat (LI)</a></li>
-      <li>Next: <a href="o_ed.py.html" title="next chapter">Obsidian Web Editor</a></li>
+      <li>Previous: <a href="o_find.py.html" title="previous chapter">Obsidian Find</a></li>
+      <li>Next: <a href="chapter_argument.py.html" title="next chapter">Chapter Argument</a></li>
   </ul></li>
 </ul>
 </div>

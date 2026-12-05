@@ -47,6 +47,10 @@ Exclude any question files with the ``.q.md`` suffix. If a response file corresp
 
       md_files = [f for f in os.listdir('.') if f.endswith('.md') and not f.endswith('.q.md')]
 
+  if len(md_files)==0:
+      st.error("There are no Markdown files in this folder. You can check **Questions only** toggle.")
+      st.stop()
+    
 Sort files based on their modification time
 
 ::
@@ -79,7 +83,7 @@ Check if query file exists.
       st.write("### Query")      
       st.write(prefix_lines(query, "> "))     
       st.write("---");
-    
+  
 Check if summary file exists.
 
 ::
@@ -91,7 +95,7 @@ Check if summary file exists.
       st.write("### Summary")     
       st.write(prefix_lines(summary, "> ")) 
       st.write("---");
-    
+  
 Read the contents of selected file
 
 ::
@@ -126,18 +130,18 @@ Summarize
   from openai import OpenAI
 
   class OpenAI_Helper:
-     
+   
       def __init__(self):
           self.client = OpenAI()
           self.llm_model = "gpt-5-mini"
-        
+      
       def call_llm(self, input_text, prompt):
           response = self.client.responses.create(
               model=self.llm_model,
               instructions=prompt,
               input=input_text
           )
-    
+  
           return response.output_text
 
   openai_helper = OpenAI_Helper()
@@ -145,6 +149,6 @@ Summarize
   def summarize(md_text, filename):
       summary = openai_helper.call_llm(md_text, prompt_summarize)
       print(summary)
-    
+  
   if st.sidebar.button("Summarize", use_container_width=True):
       summarize(md_text, selected_file[:-3])
