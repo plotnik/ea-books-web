@@ -1,5 +1,5 @@
-# Obsidian Find
-# =============
+# Obsidian Find OpenAI
+# ====================
 #
 # This program follows a question from the chat window to 
 # a local folder with Markdown

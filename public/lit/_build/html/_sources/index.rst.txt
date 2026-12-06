@@ -11,13 +11,15 @@ Literate Programs
    :caption: Contents:
 
    note_openai.py
+   o_find_ui.py
+   o_chat_lc.py
    o_find.py
    ai_obsidian.py
+   
    chapter_argument.py
    research_cli.py
    mm2puml.py
    book_lc.py
-   o_chat_lc.py
    udemy.py
    udemy_html_toc.py
    ai_note.py
