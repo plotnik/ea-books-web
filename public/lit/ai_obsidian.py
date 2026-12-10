@@ -26,6 +26,7 @@
 # ::
 
 import os
+import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -65,20 +66,79 @@ st.logo("https://ea-books.netlify.app/lit/ai_obsidian.svg")
 #
 # ::
 
+def find_obsidian_folder():
+    current_folder = os.getcwd()
+    home_folders = os.listdir(current_folder)
+    book_folders = [
+        item for item in home_folders
+        if os.path.isdir(os.path.join(current_folder, item)) and item.endswith(" Book")
+    ]
+    if len(book_folders) == 0:
+        raise ValueError('The folder should contain a subfolder with a name that ends with " Book".')
+    return book_folders[0]
+
+
+
+# Vault templates precede ordinary prompts, with remembered ordering within
+# each group. A template takes precedence when both sources share a name.
+# Expand only links in the template itself, not links in inserted notes.
+#
+# ::
+
+TEMPLATE_SUFFIX = ". Template.md"
+
+
+def expand_template(prompt, directory):
+    pages = list(Path(directory).rglob("*.md"))
+
+    def replace_link(match):
+        target = match.group(1).split("|", 1)[0].split("#", 1)[0].strip()
+        if target.endswith(".md"):
+            target = target[:-3]
+        matches = [
+            page for page in pages
+            if page.relative_to(directory).with_suffix("").as_posix() == target
+        ]
+        if not matches and "/" not in target:
+            matches = [page for page in pages if page.stem == target]
+        if len(matches) != 1:
+            reason = "not found" if not matches else "ambiguous"
+            raise ValueError(f"Template reference {match.group(0)} is {reason}.")
+        return matches[0].read_text(encoding="utf-8")
+
+    return re.sub(r"\[\[([^\[\]\n]+)\]\]", replace_link, prompt)
+
+
+note_home = find_obsidian_folder()
 prompts_folder = Path.home() / "Documents" / "prompts"
-prompt_files = {
-    path.stem: path for path in sorted(prompts_folder.glob("*.md"))
+template_files = {
+    path.name[:-len(TEMPLATE_SUFFIX)]: path
+    for path in sorted(Path(note_home).rglob(f"*{TEMPLATE_SUFFIX}"))
     if path.is_file()
 }
-if not prompt_files:
-    st.error(f"No Markdown prompts found in {prompts_folder}.")
+prompt_files = {
+    path.stem: path for path in sorted(prompts_folder.glob("*.md"))
+    if path.is_file() and path.stem not in template_files
+}
+if not template_files and not prompt_files:
+    st.error(f"No templates found in {note_home} or Markdown prompts in {prompts_folder}.")
     st.stop()
 
 prompts_persisted = PersistedList(".o-ai-prompts")
-prompt_names = prompts_persisted.sort_by_pattern(sorted(prompt_files))
+prompt_names = (
+    prompts_persisted.sort_by_pattern(sorted(template_files))
+    + prompts_persisted.sort_by_pattern(sorted(prompt_files))
+)
+prompt_files.update(template_files)
 prompt_name = st.sidebar.selectbox("Prompt", prompt_names)
 prompts_persisted.select(prompt_name)
 prompt = prompt_files[prompt_name].read_text(encoding="utf-8")
+if prompt_name in template_files:
+    try:
+        prompt = expand_template(prompt, note_home)
+    except (OSError, ValueError) as error:
+        st.error(str(error))
+        st.stop()
 
 # Prices are USD per 1 million input/output tokens.
 llm_prices = {
@@ -106,27 +166,17 @@ def reset_llm_result():
         st.session_state.pop(key, None)
 
 
-def find_obsidian_folder():
-    current_folder = os.getcwd()
-    home_folders = os.listdir(current_folder)
-    book_folders = [
-        item for item in home_folders
-        if os.path.isdir(os.path.join(current_folder, item)) and item.endswith(" Book")
-    ]
-    if len(book_folders) == 0:
-        raise ValueError('The folder should contain a subfolder with a name that ends with " Book".')
-    return book_folders[0]
-
-
 def get_newest_files(directory, num_files):
     if not os.path.isdir(directory):
         raise ValueError(f"The directory {directory} does not exist.")
-    files = [path for path in Path(directory).iterdir() if path.is_file()]
+    files = [
+        path for path in Path(directory).iterdir()
+        if path.is_file() and not path.name.endswith(TEMPLATE_SUFFIX)
+    ]
     files.sort(key=lambda path: path.stat().st_mtime, reverse=True)
     return [path.name for path in files[:num_files]]
 
 
-note_home = find_obsidian_folder()
 newest_files = get_newest_files(note_home, 5)
 if not newest_files:
     st.info(f"No notes found in {note_home}.")
