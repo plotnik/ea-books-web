@@ -66,6 +66,7 @@
 </tbody>
 </table>
 <div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="kn">import</span><span class="w"> </span><span class="nn">os</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">re</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">time</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">dataclasses</span><span class="w"> </span><span class="kn">import</span> <span class="n">dataclass</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">pathlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">Path</span>
@@ -100,20 +101,75 @@
 <h2>Prompts and models<a class="headerlink" href="#prompts-and-models" title="Link to this heading">¶</a></h2>
 <p>Resolve the user’s Documents folder on Windows and Unix-like systems.
 Remember selected prompt names separately from model names.</p>
-<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="n">prompts_folder</span> <span class="o">=</span> <span class="n">Path</span><span class="o">.</span><span class="n">home</span><span class="p">()</span> <span class="o">/</span> <span class="s2">"Documents"</span> <span class="o">/</span> <span class="s2">"prompts"</span>
-<span class="n">prompt_files</span> <span class="o">=</span> <span class="p">{</span>
-    <span class="n">path</span><span class="o">.</span><span class="n">stem</span><span class="p">:</span> <span class="n">path</span> <span class="k">for</span> <span class="n">path</span> <span class="ow">in</span> <span class="nb">sorted</span><span class="p">(</span><span class="n">prompts_folder</span><span class="o">.</span><span class="n">glob</span><span class="p">(</span><span class="s2">"*.md"</span><span class="p">))</span>
+<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="k">def</span><span class="w"> </span><span class="nf">find_obsidian_folder</span><span class="p">():</span>
+    <span class="n">current_folder</span> <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">getcwd</span><span class="p">()</span>
+    <span class="n">home_folders</span> <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">listdir</span><span class="p">(</span><span class="n">current_folder</span><span class="p">)</span>
+    <span class="n">book_folders</span> <span class="o">=</span> <span class="p">[</span>
+        <span class="n">item</span> <span class="k">for</span> <span class="n">item</span> <span class="ow">in</span> <span class="n">home_folders</span>
+        <span class="k">if</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">isdir</span><span class="p">(</span><span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">current_folder</span><span class="p">,</span> <span class="n">item</span><span class="p">))</span> <span class="ow">and</span> <span class="n">item</span><span class="o">.</span><span class="n">endswith</span><span class="p">(</span><span class="s2">" Book"</span><span class="p">)</span>
+    <span class="p">]</span>
+    <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">book_folders</span><span class="p">)</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s1">'The folder should contain a subfolder with a name that ends with " Book".'</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">book_folders</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
+</pre></div>
+</div>
+<p>Vault templates precede ordinary prompts, with remembered ordering within
+each group. A template takes precedence when both sources share a name.
+Expand only links in the template itself, not links in inserted notes.</p>
+<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="n">TEMPLATE_SUFFIX</span> <span class="o">=</span> <span class="s2">". Template.md"</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">expand_template</span><span class="p">(</span><span class="n">prompt</span><span class="p">,</span> <span class="n">directory</span><span class="p">):</span>
+    <span class="n">pages</span> <span class="o">=</span> <span class="nb">list</span><span class="p">(</span><span class="n">Path</span><span class="p">(</span><span class="n">directory</span><span class="p">)</span><span class="o">.</span><span class="n">rglob</span><span class="p">(</span><span class="s2">"*.md"</span><span class="p">))</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">replace_link</span><span class="p">(</span><span class="n">match</span><span class="p">):</span>
+        <span class="n">target</span> <span class="o">=</span> <span class="n">match</span><span class="o">.</span><span class="n">group</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span><span class="o">.</span><span class="n">split</span><span class="p">(</span><span class="s2">"|"</span><span class="p">,</span> <span class="mi">1</span><span class="p">)[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">split</span><span class="p">(</span><span class="s2">"#"</span><span class="p">,</span> <span class="mi">1</span><span class="p">)[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">strip</span><span class="p">()</span>
+        <span class="k">if</span> <span class="n">target</span><span class="o">.</span><span class="n">endswith</span><span class="p">(</span><span class="s2">".md"</span><span class="p">):</span>
+            <span class="n">target</span> <span class="o">=</span> <span class="n">target</span><span class="p">[:</span><span class="o">-</span><span class="mi">3</span><span class="p">]</span>
+        <span class="n">matches</span> <span class="o">=</span> <span class="p">[</span>
+            <span class="n">page</span> <span class="k">for</span> <span class="n">page</span> <span class="ow">in</span> <span class="n">pages</span>
+            <span class="k">if</span> <span class="n">page</span><span class="o">.</span><span class="n">relative_to</span><span class="p">(</span><span class="n">directory</span><span class="p">)</span><span class="o">.</span><span class="n">with_suffix</span><span class="p">(</span><span class="s2">""</span><span class="p">)</span><span class="o">.</span><span class="n">as_posix</span><span class="p">()</span> <span class="o">==</span> <span class="n">target</span>
+        <span class="p">]</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="n">matches</span> <span class="ow">and</span> <span class="s2">"/"</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">target</span><span class="p">:</span>
+            <span class="n">matches</span> <span class="o">=</span> <span class="p">[</span><span class="n">page</span> <span class="k">for</span> <span class="n">page</span> <span class="ow">in</span> <span class="n">pages</span> <span class="k">if</span> <span class="n">page</span><span class="o">.</span><span class="n">stem</span> <span class="o">==</span> <span class="n">target</span><span class="p">]</span>
+        <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">matches</span><span class="p">)</span> <span class="o">!=</span> <span class="mi">1</span><span class="p">:</span>
+            <span class="n">reason</span> <span class="o">=</span> <span class="s2">"not found"</span> <span class="k">if</span> <span class="ow">not</span> <span class="n">matches</span> <span class="k">else</span> <span class="s2">"ambiguous"</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Template reference </span><span class="si">{</span><span class="n">match</span><span class="o">.</span><span class="n">group</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span><span class="si">}</span><span class="s2"> is </span><span class="si">{</span><span class="n">reason</span><span class="si">}</span><span class="s2">."</span><span class="p">)</span>
+        <span class="k">return</span> <span class="n">matches</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">read_text</span><span class="p">(</span><span class="n">encoding</span><span class="o">=</span><span class="s2">"utf-8"</span><span class="p">)</span>
+
+    <span class="k">return</span> <span class="n">re</span><span class="o">.</span><span class="n">sub</span><span class="p">(</span><span class="sa">r</span><span class="s2">"\[\[([^\[\]\n]+)\]\]"</span><span class="p">,</span> <span class="n">replace_link</span><span class="p">,</span> <span class="n">prompt</span><span class="p">)</span>
+
+
+<span class="n">note_home</span> <span class="o">=</span> <span class="n">find_obsidian_folder</span><span class="p">()</span>
+<span class="n">prompts_folder</span> <span class="o">=</span> <span class="n">Path</span><span class="o">.</span><span class="n">home</span><span class="p">()</span> <span class="o">/</span> <span class="s2">"Documents"</span> <span class="o">/</span> <span class="s2">"prompts"</span>
+<span class="n">template_files</span> <span class="o">=</span> <span class="p">{</span>
+    <span class="n">path</span><span class="o">.</span><span class="n">name</span><span class="p">[:</span><span class="o">-</span><span class="nb">len</span><span class="p">(</span><span class="n">TEMPLATE_SUFFIX</span><span class="p">)]:</span> <span class="n">path</span>
+    <span class="k">for</span> <span class="n">path</span> <span class="ow">in</span> <span class="nb">sorted</span><span class="p">(</span><span class="n">Path</span><span class="p">(</span><span class="n">note_home</span><span class="p">)</span><span class="o">.</span><span class="n">rglob</span><span class="p">(</span><span class="sa">f</span><span class="s2">"*</span><span class="si">{</span><span class="n">TEMPLATE_SUFFIX</span><span class="si">}</span><span class="s2">"</span><span class="p">))</span>
     <span class="k">if</span> <span class="n">path</span><span class="o">.</span><span class="n">is_file</span><span class="p">()</span>
 <span class="p">}</span>
-<span class="k">if</span> <span class="ow">not</span> <span class="n">prompt_files</span><span class="p">:</span>
-    <span class="n">st</span><span class="o">.</span><span class="n">error</span><span class="p">(</span><span class="sa">f</span><span class="s2">"No Markdown prompts found in </span><span class="si">{</span><span class="n">prompts_folder</span><span class="si">}</span><span class="s2">."</span><span class="p">)</span>
+<span class="n">prompt_files</span> <span class="o">=</span> <span class="p">{</span>
+    <span class="n">path</span><span class="o">.</span><span class="n">stem</span><span class="p">:</span> <span class="n">path</span> <span class="k">for</span> <span class="n">path</span> <span class="ow">in</span> <span class="nb">sorted</span><span class="p">(</span><span class="n">prompts_folder</span><span class="o">.</span><span class="n">glob</span><span class="p">(</span><span class="s2">"*.md"</span><span class="p">))</span>
+    <span class="k">if</span> <span class="n">path</span><span class="o">.</span><span class="n">is_file</span><span class="p">()</span> <span class="ow">and</span> <span class="n">path</span><span class="o">.</span><span class="n">stem</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">template_files</span>
+<span class="p">}</span>
+<span class="k">if</span> <span class="ow">not</span> <span class="n">template_files</span> <span class="ow">and</span> <span class="ow">not</span> <span class="n">prompt_files</span><span class="p">:</span>
+    <span class="n">st</span><span class="o">.</span><span class="n">error</span><span class="p">(</span><span class="sa">f</span><span class="s2">"No templates found in </span><span class="si">{</span><span class="n">note_home</span><span class="si">}</span><span class="s2"> or Markdown prompts in </span><span class="si">{</span><span class="n">prompts_folder</span><span class="si">}</span><span class="s2">."</span><span class="p">)</span>
     <span class="n">st</span><span class="o">.</span><span class="n">stop</span><span class="p">()</span>
 
 <span class="n">prompts_persisted</span> <span class="o">=</span> <span class="n">PersistedList</span><span class="p">(</span><span class="s2">".o-ai-prompts"</span><span class="p">)</span>
-<span class="n">prompt_names</span> <span class="o">=</span> <span class="n">prompts_persisted</span><span class="o">.</span><span class="n">sort_by_pattern</span><span class="p">(</span><span class="nb">sorted</span><span class="p">(</span><span class="n">prompt_files</span><span class="p">))</span>
+<span class="n">prompt_names</span> <span class="o">=</span> <span class="p">(</span>
+    <span class="n">prompts_persisted</span><span class="o">.</span><span class="n">sort_by_pattern</span><span class="p">(</span><span class="nb">sorted</span><span class="p">(</span><span class="n">template_files</span><span class="p">))</span>
+    <span class="o">+</span> <span class="n">prompts_persisted</span><span class="o">.</span><span class="n">sort_by_pattern</span><span class="p">(</span><span class="nb">sorted</span><span class="p">(</span><span class="n">prompt_files</span><span class="p">))</span>
+<span class="p">)</span>
+<span class="n">prompt_files</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="n">template_files</span><span class="p">)</span>
 <span class="n">prompt_name</span> <span class="o">=</span> <span class="n">st</span><span class="o">.</span><span class="n">sidebar</span><span class="o">.</span><span class="n">selectbox</span><span class="p">(</span><span class="s2">"Prompt"</span><span class="p">,</span> <span class="n">prompt_names</span><span class="p">)</span>
 <span class="n">prompts_persisted</span><span class="o">.</span><span class="n">select</span><span class="p">(</span><span class="n">prompt_name</span><span class="p">)</span>
 <span class="n">prompt</span> <span class="o">=</span> <span class="n">prompt_files</span><span class="p">[</span><span class="n">prompt_name</span><span class="p">]</span><span class="o">.</span><span class="n">read_text</span><span class="p">(</span><span class="n">encoding</span><span class="o">=</span><span class="s2">"utf-8"</span><span class="p">)</span>
+<span class="k">if</span> <span class="n">prompt_name</span> <span class="ow">in</span> <span class="n">template_files</span><span class="p">:</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="n">prompt</span> <span class="o">=</span> <span class="n">expand_template</span><span class="p">(</span><span class="n">prompt</span><span class="p">,</span> <span class="n">note_home</span><span class="p">)</span>
+    <span class="k">except</span> <span class="p">(</span><span class="ne">OSError</span><span class="p">,</span> <span class="ne">ValueError</span><span class="p">)</span> <span class="k">as</span> <span class="n">error</span><span class="p">:</span>
+        <span class="n">st</span><span class="o">.</span><span class="n">error</span><span class="p">(</span><span class="nb">str</span><span class="p">(</span><span class="n">error</span><span class="p">))</span>
+        <span class="n">st</span><span class="o">.</span><span class="n">stop</span><span class="p">()</span>
 
 <span class="c1"># Prices are USD per 1 million input/output tokens.</span>
 <span class="n">llm_prices</span> <span class="o">=</span> <span class="p">{</span>
@@ -139,27 +195,17 @@ Remember selected prompt names separately from model names.</p>
         <span class="n">st</span><span class="o">.</span><span class="n">session_state</span><span class="o">.</span><span class="n">pop</span><span class="p">(</span><span class="n">key</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
 
 
-<span class="k">def</span><span class="w"> </span><span class="nf">find_obsidian_folder</span><span class="p">():</span>
-    <span class="n">current_folder</span> <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">getcwd</span><span class="p">()</span>
-    <span class="n">home_folders</span> <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">listdir</span><span class="p">(</span><span class="n">current_folder</span><span class="p">)</span>
-    <span class="n">book_folders</span> <span class="o">=</span> <span class="p">[</span>
-        <span class="n">item</span> <span class="k">for</span> <span class="n">item</span> <span class="ow">in</span> <span class="n">home_folders</span>
-        <span class="k">if</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">isdir</span><span class="p">(</span><span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">current_folder</span><span class="p">,</span> <span class="n">item</span><span class="p">))</span> <span class="ow">and</span> <span class="n">item</span><span class="o">.</span><span class="n">endswith</span><span class="p">(</span><span class="s2">" Book"</span><span class="p">)</span>
-    <span class="p">]</span>
-    <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">book_folders</span><span class="p">)</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
-        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s1">'The folder should contain a subfolder with a name that ends with " Book".'</span><span class="p">)</span>
-    <span class="k">return</span> <span class="n">book_folders</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
-
-
 <span class="k">def</span><span class="w"> </span><span class="nf">get_newest_files</span><span class="p">(</span><span class="n">directory</span><span class="p">,</span> <span class="n">num_files</span><span class="p">):</span>
     <span class="k">if</span> <span class="ow">not</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">isdir</span><span class="p">(</span><span class="n">directory</span><span class="p">):</span>
         <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"The directory </span><span class="si">{</span><span class="n">directory</span><span class="si">}</span><span class="s2"> does not exist."</span><span class="p">)</span>
-    <span class="n">files</span> <span class="o">=</span> <span class="p">[</span><span class="n">path</span> <span class="k">for</span> <span class="n">path</span> <span class="ow">in</span> <span class="n">Path</span><span class="p">(</span><span class="n">directory</span><span class="p">)</span><span class="o">.</span><span class="n">iterdir</span><span class="p">()</span> <span class="k">if</span> <span class="n">path</span><span class="o">.</span><span class="n">is_file</span><span class="p">()]</span>
+    <span class="n">files</span> <span class="o">=</span> <span class="p">[</span>
+        <span class="n">path</span> <span class="k">for</span> <span class="n">path</span> <span class="ow">in</span> <span class="n">Path</span><span class="p">(</span><span class="n">directory</span><span class="p">)</span><span class="o">.</span><span class="n">iterdir</span><span class="p">()</span>
+        <span class="k">if</span> <span class="n">path</span><span class="o">.</span><span class="n">is_file</span><span class="p">()</span> <span class="ow">and</span> <span class="ow">not</span> <span class="n">path</span><span class="o">.</span><span class="n">name</span><span class="o">.</span><span class="n">endswith</span><span class="p">(</span><span class="n">TEMPLATE_SUFFIX</span><span class="p">)</span>
+    <span class="p">]</span>
     <span class="n">files</span><span class="o">.</span><span class="n">sort</span><span class="p">(</span><span class="n">key</span><span class="o">=</span><span class="k">lambda</span> <span class="n">path</span><span class="p">:</span> <span class="n">path</span><span class="o">.</span><span class="n">stat</span><span class="p">()</span><span class="o">.</span><span class="n">st_mtime</span><span class="p">,</span> <span class="n">reverse</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
     <span class="k">return</span> <span class="p">[</span><span class="n">path</span><span class="o">.</span><span class="n">name</span> <span class="k">for</span> <span class="n">path</span> <span class="ow">in</span> <span class="n">files</span><span class="p">[:</span><span class="n">num_files</span><span class="p">]]</span>
 
 
-<span class="n">note_home</span> <span class="o">=</span> <span class="n">find_obsidian_folder</span><span class="p">()</span>
 <span class="n">newest_files</span> <span class="o">=</span> <span class="n">get_newest_files</span><span class="p">(</span><span class="n">note_home</span><span class="p">,</span> <span class="mi">5</span><span class="p">)</span>
 <span class="k">if</span> <span class="ow">not</span> <span class="n">newest_files</span><span class="p">:</span>
     <span class="n">st</span><span class="o">.</span><span class="n">info</span><span class="p">(</span><span class="sa">f</span><span class="s2">"No notes found in </span><span class="si">{</span><span class="n">note_home</span><span class="si">}</span><span class="s2">."</span><span class="p">)</span>
@@ -253,6 +299,8 @@ Pre-request token counts are estimates; cost uses reported usage.</p>
 
 <span class="n">estimated_tokens</span> <span class="o">=</span> <span class="n">count_tokens</span><span class="p">(</span><span class="n">text</span><span class="p">)</span> <span class="o">+</span> <span class="n">count_tokens</span><span class="p">(</span><span class="n">prompt</span><span class="o">.</span><span class="n">strip</span><span class="p">())</span>
 <span class="n">st</span><span class="o">.</span><span class="n">sidebar</span><span class="o">.</span><span class="n">write</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Estimated input tokens: `</span><span class="si">{</span><span class="n">estimated_tokens</span><span class="si">:</span><span class="s2">,</span><span class="si">}</span><span class="s2">`"</span><span class="p">)</span>
+<span class="n">estimated_cents</span> <span class="o">=</span> <span class="nb">round</span><span class="p">(</span><span class="n">llm_prices</span><span class="p">[</span><span class="n">llm_model</span><span class="p">][</span><span class="mi">0</span><span class="p">]</span><span class="o">*</span><span class="n">estimated_tokens</span> <span class="o">/</span> <span class="mi">10000</span><span class="p">,</span> <span class="mi">5</span><span class="p">)</span>
+<span class="n">st</span><span class="o">.</span><span class="n">sidebar</span><span class="o">.</span><span class="n">write</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Estimated cents: `</span><span class="si">{</span><span class="n">estimated_cents</span><span class="si">:</span><span class="s2">,</span><span class="si">}</span><span class="s2">`"</span><span class="p">)</span>
 </pre></div>
 </div>
 </section>
